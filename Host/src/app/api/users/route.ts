@@ -232,6 +232,10 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: '대상 사용자를 찾을 수 없습니다.' }, { status: 404 });
     }
 
+    if (targetUser.id === operator.id) {
+      return NextResponse.json({ error: '현재 로그인한 본인 계정은 삭제할 수 없습니다.' }, { status: 400 });
+    }
+
     const res = deleteUser(userId);
     if (!res.success) {
       return NextResponse.json({ error: res.error }, { status: 400 });

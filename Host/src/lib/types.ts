@@ -166,6 +166,7 @@ export interface SystemLogItem {
   user: string; // username or 'anonymous'
   userRealName?: string;
   category: SystemLogCategory;
+  chainType?: 'AUTH' | 'GENERAL';
   level: SystemLogLevel;
   action: string;
   detail: string;

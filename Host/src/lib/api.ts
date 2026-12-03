@@ -48,15 +48,19 @@ export async function checkAgentHealth(agent: AgentConfig): Promise<boolean> {
 }
 
 export async function fetchContainers(agent: AgentConfig): Promise<ContainerInfo[]> {
-  const res = await fetchWithTimeout('/api/proxy', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      agentUrl: agent.url,
-      endpoint: '/api/containers',
-      method: 'GET',
-    }),
-  });
+  const res = await fetchWithTimeout(
+    '/api/proxy',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agentUrl: agent.url,
+        endpoint: '/api/containers',
+        method: 'GET',
+      }),
+    },
+    12000
+  );
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || `Failed to fetch containers (${res.status})`);
@@ -81,15 +85,19 @@ export async function controlContainer(
     endpoint += `?${queryParams.join('&')}`;
   }
 
-  const res = await fetchWithTimeout('/api/proxy', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      agentUrl: agent.url,
-      endpoint,
-      method,
-    }),
-  });
+  const res = await fetchWithTimeout(
+    '/api/proxy',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agentUrl: agent.url,
+        endpoint,
+        method,
+      }),
+    },
+    35000
+  );
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -98,15 +106,19 @@ export async function controlContainer(
 }
 
 export async function fetchImages(agent: AgentConfig): Promise<ImageInfo[]> {
-  const res = await fetchWithTimeout('/api/proxy', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      agentUrl: agent.url,
-      endpoint: '/api/images',
-      method: 'GET',
-    }),
-  });
+  const res = await fetchWithTimeout(
+    '/api/proxy',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agentUrl: agent.url,
+        endpoint: '/api/images',
+        method: 'GET',
+      }),
+    },
+    12000
+  );
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || `Failed to fetch images (${res.status})`);
@@ -116,15 +128,19 @@ export async function fetchImages(agent: AgentConfig): Promise<ImageInfo[]> {
 }
 
 export async function pruneImages(agent: AgentConfig): Promise<{ imagesDeleted: any[]; spaceReclaimed: number }> {
-  const res = await fetchWithTimeout('/api/proxy', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      agentUrl: agent.url,
-      endpoint: '/api/images/prune',
+  const res = await fetchWithTimeout(
+    '/api/proxy',
+    {
       method: 'POST',
-    }),
-  });
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agentUrl: agent.url,
+        endpoint: '/api/images/prune',
+        method: 'POST',
+      }),
+    },
+    35000
+  );
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || `Failed to prune images (${res.status})`);
@@ -133,15 +149,19 @@ export async function pruneImages(agent: AgentConfig): Promise<{ imagesDeleted: 
 }
 
 export async function fetchVolumes(agent: AgentConfig): Promise<VolumeInfo[]> {
-  const res = await fetchWithTimeout('/api/proxy', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      agentUrl: agent.url,
-      endpoint: '/api/volumes',
-      method: 'GET',
-    }),
-  });
+  const res = await fetchWithTimeout(
+    '/api/proxy',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agentUrl: agent.url,
+        endpoint: '/api/volumes',
+        method: 'GET',
+      }),
+    },
+    12000
+  );
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || `Failed to fetch volumes (${res.status})`);
@@ -151,15 +171,19 @@ export async function fetchVolumes(agent: AgentConfig): Promise<VolumeInfo[]> {
 }
 
 export async function deleteVolume(agent: AgentConfig, volumeName: string): Promise<void> {
-  const res = await fetchWithTimeout('/api/proxy', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      agentUrl: agent.url,
-      endpoint: `/api/volumes/${encodeURIComponent(volumeName)}`,
-      method: 'DELETE',
-    }),
-  });
+  const res = await fetchWithTimeout(
+    '/api/proxy',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agentUrl: agent.url,
+        endpoint: `/api/volumes/${encodeURIComponent(volumeName)}`,
+        method: 'DELETE',
+      }),
+    },
+    35000
+  );
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || `Failed to delete volume (${res.status})`);

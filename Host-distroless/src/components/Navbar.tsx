@@ -67,11 +67,16 @@ export default function Navbar({
                   No Agents Registered
                 </option>
               ) : (
-                agents.map((agent) => (
-                  <option key={agent.id} value={agent.id} className="bg-slate-900 text-slate-200">
-                    {agent.name} ({agent.url})
+                <>
+                  <option value="all" className="bg-slate-900 text-slate-200">
+                    All Nodes Cluster ({agents.length})
                   </option>
-                ))
+                  {agents.map((agent) => (
+                    <option key={agent.id} value={agent.id} className="bg-slate-900 text-slate-200">
+                      {agent.name} ({agent.url})
+                    </option>
+                  ))}
+                </>
               )}
             </select>
             {selectedAgent && (

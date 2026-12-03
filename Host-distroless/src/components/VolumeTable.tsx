@@ -79,7 +79,9 @@ export default function VolumeTable({
               </thead>
               <tbody className="divide-y divide-slate-800">
                 {filteredVolumes.map((vol, idx) => {
-                  const agent = agents.find((a) => a.name === vol.agentName) || {
+                  const agent = agents.find(
+                    (a) => (vol.agentUrl && a.url === vol.agentUrl) || (!vol.agentUrl && a.name === vol.agentName)
+                  ) || {
                     id: 'unknown',
                     name: vol.agentName || 'Unknown',
                     url: vol.agentUrl || '',

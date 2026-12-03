@@ -9,17 +9,21 @@ router.get('/logs', async (req, res) => {
     const version = await docker.version().catch(() => ({}));
 
     // Fetch Docker events from past 24 hours
-    const since = Math.floor((Date.now() - 24 * 60 * 60 * 1000) / 1000);
-    const eventStream = await docker.getEvents({ since });
+    const nowSec = Math.floor(Date.now() / 1000);
+    const since = nowSec - 24 * 60 * 60;
+    const eventStream = await docker.getEvents({ since, until: nowSec });
 
     let rawEvents = '';
-    eventStream.on('data', (chunk) => {
-      rawEvents += chunk.toString('utf-8');
-    });
+    let responded = false;
 
-    // Wait a brief period to collect events
-    setTimeout(() => {
-      eventStream.destroy();
+    const finish = () => {
+      if (responded) return;
+      responded = true;
+      clearTimeout(safetyTimer);
+      try {
+        eventStream.destroy();
+      } catch (e) {}
+
       const events = rawEvents
         .split('\n')
         .filter(Boolean)
@@ -45,7 +49,23 @@ router.get('/logs', async (req, res) => {
         },
         events,
       });
-    }, 400);
+    };
+
+    const safetyTimer = setTimeout(finish, 2000);
+
+    eventStream.on('data', (chunk) => {
+      rawEvents += chunk.toString('utf-8');
+    });
+
+    eventStream.on('end', finish);
+
+    eventStream.on('error', (err) => {
+      if (!responded) {
+        responded = true;
+        clearTimeout(safetyTimer);
+        res.status(500).json({ error: `Failed to fetch system logs: ${err.message}` });
+      }
+    });
   } catch (err) {
     res.status(500).json({ error: `Failed to fetch system logs: ${err.message}` });
   }

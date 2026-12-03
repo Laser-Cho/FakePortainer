@@ -96,6 +96,10 @@ export function readSystemLogs(): SystemLogItem[] {
   }
 }
 
+function getChainType(category: SystemLogCategory): 'AUTH' | 'GENERAL' {
+  return LONG_RETENTION_CATEGORIES.includes(category) ? 'AUTH' : 'GENERAL';
+}
+
 function applyRetentionPolicy(logs: SystemLogItem[]): SystemLogItem[] {
   const generalDays = Math.max(365, parseInt(process.env.LOG_RETENTION_DAYS || '365', 10) || 365);
   const authDays = Math.max(1825, parseInt(process.env.AUTH_LOG_RETENTION_DAYS || '1825', 10) || 1825);
@@ -107,7 +111,9 @@ function applyRetentionPolicy(logs: SystemLogItem[]): SystemLogItem[] {
     .filter((item) => {
       const ts = new Date(item.timestamp).getTime();
       if (isNaN(ts)) return true;
-      const cutoff = LONG_RETENTION_CATEGORIES.includes(item.category) ? authCutoff : generalCutoff;
+      // Legacy items without chainType keep authCutoff (5y) so old single-chain logs do not lose middle links
+      const useAuthCutoff = !item.chainType || item.chainType === 'AUTH';
+      const cutoff = useAuthCutoff ? authCutoff : generalCutoff;
       return ts >= cutoff;
     })
     .slice(0, 100000);
@@ -130,7 +136,9 @@ export function addSystemLog(entry: {
   detail: string;
 }): SystemLogItem {
   const logs = readSystemLogs();
-  const prevHash = logs.length > 0 && logs[0].entryHash ? logs[0].entryHash : 'GENESIS';
+  const chainType = getChainType(entry.category);
+  const prevSameChain = logs.find((l) => l.chainType === chainType && !!l.entryHash);
+  const prevHash = prevSameChain?.entryHash || 'GENESIS';
 
   const basePayload = {
     id: `syslog-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
@@ -139,6 +147,7 @@ export function addSystemLog(entry: {
     user: entry.user || 'anonymous',
     userRealName: entry.userRealName,
     category: entry.category,
+    chainType,
     level:
       entry.level ||
       (entry.category === 'LOGIN_FAILURE' || entry.category === 'ACCESS_DENIED' || entry.category === 'SECURITY_ALERT'
@@ -172,26 +181,36 @@ export function verifySystemLogsIntegrity(): {
   // Stored newest-first; verify oldest -> newest
   const chronological = [...logs].reverse();
   const tamperedIds: string[] = [];
-  let verifiedCount = 0;
   let legacyUnchainedCount = 0;
-  let expectedPrevHash = 'GENESIS';
+
+  const chainStates = {
+    LEGACY: { verifiedCount: 0, expectedPrevHash: 'GENESIS' },
+    AUTH: { verifiedCount: 0, expectedPrevHash: 'GENESIS' },
+    GENERAL: { verifiedCount: 0, expectedPrevHash: 'GENESIS' },
+  };
 
   for (const item of chronological) {
     if (!item.entryHash) {
       legacyUnchainedCount++;
-      expectedPrevHash = 'GENESIS';
+      chainStates.LEGACY.expectedPrevHash = 'GENESIS';
       continue;
     }
 
+    const chainKey: 'LEGACY' | 'AUTH' | 'GENERAL' = item.chainType || 'LEGACY';
+    const state = chainStates[chainKey];
+
     const { prevHash, entryHash, ...rest } = item;
     const recomputed = computeLogChainHash(prevHash || 'GENESIS', rest);
-    if (recomputed !== entryHash || (verifiedCount > 0 && prevHash !== expectedPrevHash)) {
+    if (recomputed !== entryHash || (state.verifiedCount > 0 && prevHash !== state.expectedPrevHash)) {
       tamperedIds.push(item.id);
     } else {
-      verifiedCount++;
+      state.verifiedCount++;
     }
-    expectedPrevHash = entryHash;
+    state.expectedPrevHash = entryHash;
   }
+
+  const verifiedCount =
+    chainStates.LEGACY.verifiedCount + chainStates.AUTH.verifiedCount + chainStates.GENERAL.verifiedCount;
 
   return {
     valid: tamperedIds.length === 0,

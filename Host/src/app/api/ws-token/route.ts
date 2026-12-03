@@ -15,6 +15,10 @@ export async function POST(request: Request) {
     if (!agentUrl) {
       return NextResponse.json({ error: 'agentUrl is required' }, { status: 400 });
     }
+    const cleanContainerId = String(containerId || '').trim();
+    if (!cleanContainerId || !/^[a-zA-Z0-9_.-]{1,128}$/.test(cleanContainerId)) {
+      return NextResponse.json({ error: 'Valid containerId is required' }, { status: 400 });
+    }
 
     const normalized = agentUrl.trim().replace(/\/$/, '');
     const agents = getWatchListAgents();
@@ -29,7 +33,8 @@ export async function POST(request: Request) {
       {
         sub: user.username,
         role: user.role,
-        containerId: containerId || '*',
+        scope: 'ws-logs',
+        containerId: cleanContainerId,
       },
       300
     );

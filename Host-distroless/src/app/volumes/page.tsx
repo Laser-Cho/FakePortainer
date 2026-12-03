@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import Navbar from '../../components/Navbar';
 import Sidebar from '../../components/Sidebar';
@@ -30,18 +30,58 @@ export default function VolumesPage() {
   const [currentUserRealName, setCurrentUserRealName] = useState<string | null>(null);
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
+  const [hasCheckedHealth, setHasCheckedHealth] = useState(false);
+  const agentsRef = useRef<AgentConfig[]>([]);
+
+  useEffect(() => {
+    agentsRef.current = agents;
+  }, [agents]);
+
+  const runHealthChecks = useCallback(async (list?: AgentConfig[]) => {
+    const targets = list ?? agentsRef.current;
+    if (targets.length === 0) {
+      setHasCheckedHealth(true);
+      return;
+    }
+
+    const results = await Promise.all(
+      targets.map(async (ag) => ({
+        url: ag.url,
+        isOnline: await checkAgentHealth(ag),
+      }))
+    );
+    const statusMap = new Map(results.map((r) => [r.url, r.isOnline]));
+
+    setAgents((latest) => {
+      let changed = false;
+      const next = latest.map((item) => {
+        const nextOnline = statusMap.has(item.url) ? statusMap.get(item.url)! : item.isOnline;
+        if (nextOnline !== item.isOnline) changed = true;
+        return { ...item, isOnline: nextOnline };
+      });
+      return changed ? next : latest;
+    });
+    setHasCheckedHealth(true);
+  }, []);
 
   const fetchWatchListAgents = useCallback(async () => {
     try {
       const res = await fetch('/api/agents', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        setAgents(data.agents || []);
+        const watchList: AgentConfig[] = data.agents || [];
+        setHasCheckedHealth(false);
+        setAgents(watchList);
+        if (watchList.length > 0) {
+          void runHealthChecks(watchList);
+        } else {
+          setHasCheckedHealth(true);
+        }
       }
     } catch (e) {
       console.error('Failed to fetch watch list agents', e);
     }
-  }, []);
+  }, [runHealthChecks]);
 
   useEffect(() => {
     const checkAuth = async () => {
@@ -73,40 +113,13 @@ export default function VolumesPage() {
 
   useEffect(() => {
     if (!authToken) return;
-    let isMounted = true;
-
-    const checkHealth = async () => {
-      setAgents((currentAgents) => {
-        if (currentAgents.length === 0) return currentAgents;
-
-        Promise.all(
-          currentAgents.map(async (ag) => {
-            const isOnline = await checkAgentHealth(ag);
-            return { ...ag, isOnline };
-          })
-        ).then((updated) => {
-          if (!isMounted) return;
-          setAgents((latest) => {
-            const changed = latest.some((item, i) => updated[i] && item.isOnline !== updated[i].isOnline);
-            if (!changed) return latest;
-            return latest.map((item, i) => ({
-              ...item,
-              isOnline: updated[i] ? updated[i].isOnline : item.isOnline,
-            }));
-          });
-        });
-
-        return currentAgents;
-      });
-    };
-
-    checkHealth();
-    const interval = setInterval(checkHealth, 10000);
+    const interval = setInterval(() => {
+      void runHealthChecks();
+    }, 10000);
     return () => {
-      isMounted = false;
       clearInterval(interval);
     };
-  }, [authToken]);
+  }, [authToken, runHealthChecks]);
 
   const recordHistory = async (
     agentName: string,
@@ -130,16 +143,33 @@ export default function VolumesPage() {
     }
   };
 
+  const onlineAgentKey = agents
+    .filter((a) => a.isOnline)
+    .map((a) => a.url)
+    .sort()
+    .join(',');
+  const selectedOnline =
+    selectedAgentId === 'all'
+      ? onlineAgentKey
+      : String(agents.find((a) => a.id === selectedAgentId)?.isOnline ?? false);
+
   const loadVolumes = useCallback(async () => {
     if (!authToken) return;
+    const currentAgents = agentsRef.current;
+    if (currentAgents.length === 0) {
+      setVolumes([]);
+      return;
+    }
     setIsLoading(true);
     setErrorMsg('');
 
     try {
       if (selectedAgentId === 'all') {
-        const targetAgents = agents.filter((a) => a.isOnline);
-        if (targetAgents.length === 0 && agents.length > 0) {
-          setErrorMsg('All registered agent nodes are currently offline.');
+        const targetAgents = currentAgents.filter((a) => a.isOnline);
+        if (targetAgents.length === 0) {
+          if (hasCheckedHealth) {
+            setErrorMsg('All registered agent nodes are currently offline.');
+          }
           setVolumes([]);
           setIsLoading(false);
           return;
@@ -162,15 +192,19 @@ export default function VolumesPage() {
 
         setVolumes(volumeResults.flat());
       } else {
-        const targetAgent = agents.find((a) => a.id === selectedAgentId);
+        const targetAgent = currentAgents.find((a) => a.id === selectedAgentId);
         if (!targetAgent) {
           setVolumes([]);
           setIsLoading(false);
           return;
         }
-        if (!targetAgent.isOnline) {
+        if (!targetAgent.isOnline && hasCheckedHealth) {
           setErrorMsg(`Agent node '${targetAgent.name}' is currently offline.`);
           setVolumes([]);
+          setIsLoading(false);
+          return;
+        }
+        if (!targetAgent.isOnline) {
           setIsLoading(false);
           return;
         }
@@ -183,13 +217,17 @@ export default function VolumesPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [authToken, agents, selectedAgentId]);
+  }, [authToken, selectedAgentId, hasCheckedHealth]);
 
   useEffect(() => {
     if (authToken && agents.length > 0) {
       loadVolumes();
     }
-  }, [authToken, agents, selectedAgentId, loadVolumes]);
+  }, [authToken, agents.length, selectedAgentId, selectedOnline, hasCheckedHealth, loadVolumes]);
+
+  const handleSessionTerminated = useCallback(() => {
+    window.location.href = '/';
+  }, []);
 
   const handleDeleteVolumeConfirm = async () => {
     if (!deleteTarget) return;
@@ -253,9 +291,7 @@ export default function VolumesPage() {
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
       <IdleTimeoutGuard
         isAuthenticated={!!authToken}
-        onSessionTerminated={() => {
-          window.location.href = '/';
-        }}
+        onSessionTerminated={handleSessionTerminated}
       />
 
       <Navbar

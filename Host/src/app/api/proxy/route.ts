@@ -44,8 +44,9 @@ export async function POST(request: Request) {
 
     const body = await request.json();
     const { agentUrl, endpoint, method = 'GET', payload } = body;
+    const upperMethod = String(method || 'GET').toUpperCase();
 
-    if (user.role === 'monitor' && method !== 'GET') {
+    if (user.role === 'monitor' && upperMethod !== 'GET') {
       addSystemLog({
         clientIp,
         user: user.username,
@@ -53,7 +54,7 @@ export async function POST(request: Request) {
         category: 'ACCESS_DENIED',
         level: 'WARN',
         action: 'PROXY_METHOD_DENIED',
-        detail: `모니터링 권한 사용자가 [${method}] ${endpoint} API 호출을 시도하여 차단되었습니다. (IP: ${clientIp})`,
+        detail: `모니터링 권한 사용자가 [${upperMethod}] ${endpoint} API 호출을 시도하여 차단되었습니다. (IP: ${clientIp})`,
       });
       return NextResponse.json({ error: 'Permission denied: Monitor role cannot perform this action.' }, { status: 403 });
     }
@@ -98,19 +99,20 @@ export async function POST(request: Request) {
 
     // Inject Agent token strictly on server side (browser never handles raw AGENT_SECRET_TOKEN)
     const fetchOptions: RequestInit = {
-      method,
+      method: upperMethod,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${matchedAgent.token || '1'}`,
       },
     };
 
-    if (payload && (method === 'POST' || method === 'PUT' || method === 'PATCH')) {
+    if (payload && (upperMethod === 'POST' || upperMethod === 'PUT' || upperMethod === 'PATCH')) {
       fetchOptions.body = JSON.stringify(payload);
     }
 
+    const timeoutMs = upperMethod === 'GET' ? (cleanEndpoint === '/health' ? 5000 : 10000) : 30000;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     fetchOptions.signal = controller.signal;
 
     try {
@@ -131,7 +133,7 @@ export async function POST(request: Request) {
       clearTimeout(timeoutId);
       const isTimeout = err.name === 'AbortError';
       return NextResponse.json(
-        { error: isTimeout ? 'Request timed out after 5s' : 'Agent request failed' },
+        { error: isTimeout ? `Request timed out after ${timeoutMs / 1000}s` : 'Agent request failed' },
         { status: 504 }
       );
     }

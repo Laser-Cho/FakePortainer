@@ -19,31 +19,42 @@ function setupLogStreamWebSocket(wss) {
     const pathname = parsedUrl.pathname || '';
     const token = parsedUrl.query.token;
 
-    let isAuthorized = false;
-    if (token && safeEqual(token, AGENT_SECRET_TOKEN)) {
-      isAuthorized = true;
-    } else if (token) {
-      try {
-        jwt.verify(String(token), AGENT_SECRET_TOKEN, { algorithms: ['HS256'] });
-        isAuthorized = true;
-      } catch (e) {}
-    }
-
-    if (!isAuthorized) {
-      ws.send(JSON.stringify({ type: 'error', data: 'Unauthorized WebSocket connection' }));
-      return ws.close(1008, 'Unauthorized');
-    }
+    const sendJson = (obj) => {
+      if (ws.readyState === ws.OPEN) {
+        ws.send(JSON.stringify(obj));
+      }
+    };
 
     const match = pathname.match(/\/api\/containers\/([^\/]+)\/logs/);
     if (!match || !VALID_ID_REGEX.test(match[1])) {
-      ws.send(JSON.stringify({ type: 'error', data: 'Invalid logs endpoint path' }));
+      sendJson({ type: 'error', data: 'Invalid logs endpoint path' });
       return ws.close(1002, 'Invalid path');
     }
 
     const containerId = match[1];
 
+    let isAuthorized = false;
+    if (token && safeEqual(token, AGENT_SECRET_TOKEN)) {
+      isAuthorized = true;
+    } else if (token) {
+      try {
+        const decoded = jwt.verify(String(token), AGENT_SECRET_TOKEN, { algorithms: ['HS256'] });
+        if (decoded && decoded.scope === 'ws-logs' && decoded.containerId === containerId) {
+          isAuthorized = true;
+        }
+      } catch (e) {}
+    }
+
+    if (!isAuthorized) {
+      sendJson({ type: 'error', data: 'Unauthorized WebSocket connection' });
+      return ws.close(1008, 'Unauthorized');
+    }
+
     try {
       const container = docker.getContainer(containerId);
+      const info = await container.inspect().catch(() => null);
+      const isTty = !!(info && info.Config && info.Config.Tty);
+
       const logStream = await container.logs({
         follow: true,
         stdout: true,
@@ -52,24 +63,66 @@ function setupLogStreamWebSocket(wss) {
         timestamps: true,
       });
 
-      ws.send(JSON.stringify({ type: 'info', data: `=== Stream connected for container ${containerId} ===\n` }));
+      if (ws.readyState !== ws.OPEN) {
+        if (logStream && typeof logStream.destroy === 'function') {
+          logStream.destroy();
+        }
+        return;
+      }
+
+      sendJson({ type: 'info', data: `=== Stream connected for container ${containerId} ===\n` });
+
+      let pending = Buffer.alloc(0);
 
       logStream.on('data', (chunk) => {
-        let logText = chunk.toString('utf8');
-        if (chunk.length > 8 && (chunk[0] === 1 || chunk[0] === 2)) {
-          logText = chunk.slice(8).toString('utf8');
+        if (isTty) {
+          sendJson({ type: 'log', data: chunk.toString('utf8') });
+          return;
         }
-        ws.send(JSON.stringify({ type: 'log', data: logText }));
+
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        pending = Buffer.concat([pending, buf]);
+
+        while (pending.length >= 8) {
+          const isValidHeader =
+            (pending[0] === 1 || pending[0] === 2) &&
+            pending[1] === 0 &&
+            pending[2] === 0 &&
+            pending[3] === 0;
+
+          if (!isValidHeader) {
+            sendJson({ type: 'log', data: pending.toString('utf8') });
+            pending = Buffer.alloc(0);
+            break;
+          }
+
+          const payloadLen = pending.readUInt32BE(4);
+          if (pending.length < 8 + payloadLen) {
+            break;
+          }
+
+          const frameText = pending.subarray(8, 8 + payloadLen).toString('utf8');
+          pending = pending.subarray(8 + payloadLen);
+          sendJson({ type: 'log', data: frameText });
+        }
       });
 
       logStream.on('end', () => {
-        ws.send(JSON.stringify({ type: 'info', data: '\n=== Log stream ended ===' }));
-        ws.close();
+        if (pending.length > 0) {
+          sendJson({ type: 'log', data: pending.toString('utf8') });
+          pending = Buffer.alloc(0);
+        }
+        sendJson({ type: 'info', data: '\n=== Log stream ended ===' });
+        if (ws.readyState === ws.OPEN) {
+          ws.close();
+        }
       });
 
       logStream.on('error', (err) => {
-        ws.send(JSON.stringify({ type: 'error', data: `Log stream error: ${err.message}` }));
-        ws.close();
+        sendJson({ type: 'error', data: `Log stream error: ${err.message}` });
+        if (ws.readyState === ws.OPEN) {
+          ws.close();
+        }
       });
 
       ws.on('close', () => {
@@ -78,8 +131,10 @@ function setupLogStreamWebSocket(wss) {
         }
       });
     } catch (err) {
-      ws.send(JSON.stringify({ type: 'error', data: `Container error: ${err.message}` }));
-      ws.close();
+      sendJson({ type: 'error', data: `Container error: ${err.message}` });
+      if (ws.readyState === ws.OPEN) {
+        ws.close();
+      }
     }
   });
 }

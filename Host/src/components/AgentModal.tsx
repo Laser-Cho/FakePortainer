@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AgentConfig } from '../lib/types';
 import { X, Server, Key } from 'lucide-react';
 
@@ -14,6 +14,14 @@ export default function AgentModal({ isOpen, onClose, onAddAgent }: AgentModalPr
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setName('');
+      setUrl('');
+      setToken('');
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -31,6 +39,8 @@ export default function AgentModal({ isOpen, onClose, onAddAgent }: AgentModalPr
 
     onAddAgent(newAgent);
     setName('');
+    setUrl('');
+    setToken('');
     onClose();
   };
 

@@ -100,14 +100,18 @@ export function verifyPassword(password: string, storedHash: string, salt: strin
     const expectedHex = parts[2];
     if (!iterations || !expectedHex) return false;
     const actualHex = crypto.pbkdf2Sync(password, salt, iterations, 64, 'sha256').toString('hex');
-    if (actualHex.length !== expectedHex.length) return false;
-    return crypto.timingSafeEqual(Buffer.from(actualHex, 'hex'), Buffer.from(expectedHex, 'hex'));
+    const actualBuf = Buffer.from(actualHex, 'hex');
+    const expectedBuf = Buffer.from(expectedHex, 'hex');
+    if (actualBuf.length !== expectedBuf.length || actualBuf.length === 0) return false;
+    return crypto.timingSafeEqual(actualBuf, expectedBuf);
   }
 
   // Legacy 10,000-iteration hash format
   const actualHex = crypto.pbkdf2Sync(password, salt, 10000, 64, 'sha256').toString('hex');
-  if (actualHex.length !== storedHash.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(actualHex, 'hex'), Buffer.from(storedHash, 'hex'));
+  const actualBuf = Buffer.from(actualHex, 'hex');
+  const storedBuf = Buffer.from(storedHash, 'hex');
+  if (actualBuf.length !== storedBuf.length || actualBuf.length === 0) return false;
+  return crypto.timingSafeEqual(actualBuf, storedBuf);
 }
 
 function getUsersFilePath(): string {
@@ -228,12 +232,12 @@ export function checkAndLockInactiveAccounts(): User[] {
   const users = ensureDefaultAdmin();
   let modified = false;
 
-  const activeAdmins = users.filter((u) => u.role === 'admin' && !u.isLocked);
+  let remainingActiveAdmins = users.filter((u) => u.role === 'admin' && !u.isLocked).length;
 
   for (const user of users) {
     if (user.isLocked) continue;
     // Keep at least one active admin unlocked so the system is never permanently unrecoverable
-    if (user.role === 'admin' && activeAdmins.length <= 1) continue;
+    if (user.role === 'admin' && remainingActiveAdmins <= 1) continue;
 
     const lastRef = user.lastLoginAt || user.createdAt;
     const lastMs = new Date(lastRef).getTime();
@@ -241,6 +245,9 @@ export function checkAndLockInactiveAccounts(): User[] {
       user.isLocked = true;
       user.lockReason = `INACTIVE_${inactiveDays}_DAYS`;
       user.activeSessionId = undefined;
+      if (user.role === 'admin') {
+        remainingActiveAdmins--;
+      }
       modified = true;
     }
   }
@@ -418,18 +425,19 @@ export function clearUserActiveSession(userId: string, onlyIfSessionId?: string)
   writeUsersRaw(users);
 }
 
-export function touchUserActivity(userId: string, sessionId: string): void {
+export function touchUserActivity(userId: string, sessionId: string): number {
   const users = ensureDefaultAdmin();
   const user = users.find((u) => u.id === userId);
-  if (!user || user.activeSessionId !== sessionId) return;
-
   const now = Date.now();
+  if (!user || user.activeSessionId !== sessionId) return now;
+
   const last = user.lastActivityAt ? new Date(user.lastActivityAt).getTime() : 0;
   // Avoid redundant disk writes more frequently than every 15 seconds
-  if (now - last < 15000) return;
+  if (now - last < 15000) return last || now;
 
   user.lastActivityAt = new Date(now).toISOString();
   writeUsersRaw(users);
+  return now;
 }
 
 export function markReauthVerified(userId: string): void {
@@ -491,8 +499,9 @@ export function updateUserRole(userId: string, newRole: 'admin' | 'user' | 'moni
 
   if (user.role === 'admin' && newRole !== 'admin') {
     const adminCount = users.filter((u) => u.role === 'admin').length;
-    if (adminCount <= 1) {
-      return { success: false, error: '최소 1명의 관리자 계정은 유지되어야 합니다.' };
+    const activeAdminCount = users.filter((u) => u.role === 'admin' && !u.isLocked).length;
+    if (adminCount <= 1 || (!user.isLocked && activeAdminCount <= 1)) {
+      return { success: false, error: '최소 1명의 활성 관리자 계정은 유지되어야 합니다.' };
     }
   }
 
@@ -565,8 +574,9 @@ export function deleteUser(userId: string): { success: boolean; error?: string }
 
   if (user.role === 'admin') {
     const adminCount = users.filter((u) => u.role === 'admin').length;
-    if (adminCount <= 1) {
-      return { success: false, error: '최소 1명의 관리자 계정은 유지되어야 합니다.' };
+    const activeAdminCount = users.filter((u) => u.role === 'admin' && !u.isLocked).length;
+    if (adminCount <= 1 || (!user.isLocked && activeAdminCount <= 1)) {
+      return { success: false, error: '최소 1명의 활성 관리자 계정은 유지되어야 합니다.' };
     }
   }
 

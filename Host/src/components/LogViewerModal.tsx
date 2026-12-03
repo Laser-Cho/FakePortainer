@@ -16,8 +16,11 @@ export default function LogViewerModal({ container, agent, onClose }: LogViewerM
   const logEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
+  const containerId = container?.id;
+  const agentUrl = agent?.url;
+
   useEffect(() => {
-    if (!container || !agent) return;
+    if (!containerId || !agentUrl) return;
 
     let cancelled = false;
     setLogs([]);
@@ -28,7 +31,7 @@ export default function LogViewerModal({ container, agent, onClose }: LogViewerM
         const tokenRes = await fetch('/api/ws-token', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ agentUrl: agent.url, containerId: container.id }),
+          body: JSON.stringify({ agentUrl, containerId }),
         });
 
         if (!tokenRes.ok) {
@@ -43,13 +46,14 @@ export default function LogViewerModal({ container, agent, onClose }: LogViewerM
         const { wsToken } = await tokenRes.json();
         if (cancelled) return;
 
-        const wsBaseUrl = agent.url.replace(/^http/, 'ws');
-        const wsUrl = `${wsBaseUrl}/api/containers/${container.id}/logs?token=${encodeURIComponent(wsToken)}`;
+        const wsBaseUrl = agentUrl.replace(/^http/, 'ws');
+        const wsUrl = `${wsBaseUrl}/api/containers/${containerId}/logs?token=${encodeURIComponent(wsToken)}`;
 
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 
         ws.onmessage = (event) => {
+          if (cancelled) return;
           try {
             const payload = JSON.parse(event.data);
             if (payload.data) {
@@ -61,10 +65,12 @@ export default function LogViewerModal({ container, agent, onClose }: LogViewerM
         };
 
         ws.onerror = () => {
+          if (cancelled) return;
           setLogs((prev) => [...prev, '\n[ERR] WebSocket connection error']);
         };
 
         ws.onclose = () => {
+          if (cancelled) return;
           setIsStreaming(false);
           setLogs((prev) => [...prev, '\n[INFO] WebSocket stream closed']);
         };
@@ -80,11 +86,15 @@ export default function LogViewerModal({ container, agent, onClose }: LogViewerM
 
     return () => {
       cancelled = true;
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      if (
+        wsRef.current &&
+        (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)
+      ) {
         wsRef.current.close();
       }
+      wsRef.current = null;
     };
-  }, [container, agent]);
+  }, [containerId, agentUrl]);
 
   useEffect(() => {
     if (isStreaming) {

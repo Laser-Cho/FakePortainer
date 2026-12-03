@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import Navbar from '../../components/Navbar';
 import Sidebar from '../../components/Sidebar';
@@ -61,6 +61,28 @@ export default function HistoryPage() {
   const [currentUserRealName, setCurrentUserRealName] = useState<string | null>(null);
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
+  const [appTitle, setAppTitle] = useState<string>('DockWatch');
+  const agentsRef = useRef<AgentConfig[]>([]);
+
+  useEffect(() => {
+    agentsRef.current = agents;
+  }, [agents]);
+
+  useEffect(() => {
+    fetch('/api/config', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.appTitle) {
+          setAppTitle(data.appTitle);
+          document.title = `${data.appTitle} - History & Logs`;
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSessionTerminated = useCallback(() => {
+    window.location.href = '/';
+  }, []);
 
   const [integrityReport, setIntegrityReport] = useState<{
     valid: boolean;
@@ -101,15 +123,42 @@ export default function HistoryPage() {
     checkAuth();
   }, []);
 
+  const runHealthChecks = useCallback(async (list?: AgentConfig[]) => {
+    const targets = list ?? agentsRef.current;
+    if (targets.length === 0) return;
+
+    const results = await Promise.all(
+      targets.map(async (ag) => ({
+        url: ag.url,
+        isOnline: await checkAgentHealth(ag),
+      }))
+    );
+    const statusMap = new Map(results.map((r) => [r.url, r.isOnline]));
+
+    setAgents((latest) => {
+      let changed = false;
+      const next = latest.map((item) => {
+        const nextOnline = statusMap.has(item.url) ? statusMap.get(item.url)! : item.isOnline;
+        if (nextOnline !== item.isOnline) changed = true;
+        return { ...item, isOnline: nextOnline };
+      });
+      return changed ? next : latest;
+    });
+  }, []);
+
   const fetchWatchListAgents = useCallback(async () => {
     try {
       const res = await fetch('/api/agents', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        setAgents(data.agents || []);
+        const watchList: AgentConfig[] = data.agents || [];
+        setAgents(watchList);
+        if (watchList.length > 0) {
+          void runHealthChecks(watchList);
+        }
       }
     } catch {}
-  }, []);
+  }, [runHealthChecks]);
 
   const fetchActivityLogs = useCallback(async (verify = false) => {
     setIsLoading(true);
@@ -191,37 +240,13 @@ export default function HistoryPage() {
 
   useEffect(() => {
     if (!authToken) return;
-    let isMounted = true;
-    const checkHealth = async () => {
-      setAgents((currentAgents) => {
-        if (currentAgents.length === 0) return currentAgents;
-        Promise.all(
-          currentAgents.map(async (ag) => {
-            const isOnline = await checkAgentHealth(ag);
-            return { ...ag, isOnline };
-          })
-        ).then((updated) => {
-          if (!isMounted) return;
-          setAgents((latest) => {
-            const changed = latest.some((item, i) => updated[i] && item.isOnline !== updated[i].isOnline);
-            if (!changed) return latest;
-            return latest.map((item, i) => ({
-              ...item,
-              isOnline: updated[i] ? updated[i].isOnline : item.isOnline,
-            }));
-          });
-        });
-        return currentAgents;
-      });
-    };
-
-    checkHealth();
-    const interval = setInterval(checkHealth, 10000);
+    const interval = setInterval(() => {
+      void runHealthChecks();
+    }, 10000);
     return () => {
-      isMounted = false;
       clearInterval(interval);
     };
-  }, [authToken]);
+  }, [authToken, runHealthChecks]);
 
   const handleLogout = async () => {
     try {
@@ -380,6 +405,9 @@ export default function HistoryPage() {
         showNotification('success', data.message);
         fetchUsers();
         fetchSystemLogs();
+      } else if (data.requireReauth) {
+        setPendingReauthAction('users');
+        setIsReauthOpen(true);
       } else {
         showNotification('error', data.error || 'OTP 초기화 실패');
       }
@@ -518,12 +546,11 @@ export default function HistoryPage() {
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
       <IdleTimeoutGuard
         isAuthenticated={!!authToken}
-        onSessionTerminated={() => {
-          window.location.href = '/';
-        }}
+        onSessionTerminated={handleSessionTerminated}
       />
 
       <Navbar
+        appTitle={appTitle}
         agents={agents}
         selectedAgentId={selectedAgentId}
         onSelectAgent={setSelectedAgentId}

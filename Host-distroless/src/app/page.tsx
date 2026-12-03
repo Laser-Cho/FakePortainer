@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Navbar from '../components/Navbar';
 import Sidebar from '../components/Sidebar';
 import ContainerTable from '../components/ContainerTable';
@@ -63,6 +63,12 @@ export default function Home() {
 
   // Config / App Title State
   const [appTitle, setAppTitle] = useState<string>('DockWatch');
+  const [hasCheckedHealth, setHasCheckedHealth] = useState(false);
+  const agentsRef = useRef<AgentConfig[]>([]);
+
+  useEffect(() => {
+    agentsRef.current = agents;
+  }, [agents]);
 
   useEffect(() => {
     fetch('/api/config', { cache: 'no-store' })
@@ -76,23 +82,53 @@ export default function Home() {
       .catch(() => {});
   }, []);
 
+  const runHealthChecks = useCallback(async (list?: AgentConfig[]) => {
+    const targets = list ?? agentsRef.current;
+    if (targets.length === 0) {
+      setHasCheckedHealth(true);
+      return;
+    }
+
+    const results = await Promise.all(
+      targets.map(async (ag) => ({
+        url: ag.url,
+        isOnline: await checkAgentHealth(ag),
+      }))
+    );
+    const statusMap = new Map(results.map((r) => [r.url, r.isOnline]));
+
+    setAgents((latest) => {
+      let changed = false;
+      const next = latest.map((item) => {
+        const nextOnline = statusMap.has(item.url) ? statusMap.get(item.url)! : item.isOnline;
+        if (nextOnline !== item.isOnline) changed = true;
+        return { ...item, isOnline: nextOnline };
+      });
+      return changed ? next : latest;
+    });
+    setHasCheckedHealth(true);
+  }, []);
+
   const fetchWatchListAgents = useCallback(async () => {
     try {
       const res = await fetch('/api/agents', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         const watchList: AgentConfig[] = data.agents || [];
+        setHasCheckedHealth(false);
         setAgents(watchList);
         if (watchList.length > 0) {
           setSelectedAgentId((prev) => (prev && watchList.some((a) => a.id === prev) ? prev : watchList[0].id));
+          void runHealthChecks(watchList);
         } else {
           setSelectedAgentId('');
+          setHasCheckedHealth(true);
         }
       }
     } catch (e) {
       console.error('Failed to fetch watch list agents', e);
     }
-  }, []);
+  }, [runHealthChecks]);
 
   // Initial Auth Check (/api/auth/me)
   useEffect(() => {
@@ -131,6 +167,7 @@ export default function Home() {
       setContainers([]);
       setImages([]);
       setVolumes([]);
+      setHasCheckedHealth(false);
     }
   }, [authToken, fetchWatchListAgents]);
 
@@ -206,45 +243,26 @@ export default function Home() {
 
   const selectedAgent = agents.find((a) => a.id === selectedAgentId) || agents[0];
 
+  const onlineAgentKey = agents
+    .filter((a) => a.isOnline)
+    .map((a) => a.url)
+    .sort()
+    .join(',');
+  const selectedOnline =
+    selectedAgentId === 'all'
+      ? onlineAgentKey
+      : String(agents.find((a) => a.id === selectedAgentId)?.isOnline ?? false);
+
   // Health checks: Polling every 10s when authenticated
   useEffect(() => {
     if (!authToken) return;
-    let isMounted = true;
-
-    const checkHealth = async () => {
-      setAgents((currentAgents) => {
-        if (currentAgents.length === 0) return currentAgents;
-
-        Promise.all(
-          currentAgents.map(async (ag) => {
-            const isOnline = await checkAgentHealth(ag);
-            return { ...ag, isOnline };
-          })
-        ).then((updated) => {
-          if (!isMounted) return;
-          setAgents((latest) => {
-            const changed = latest.some(
-              (item, i) => updated[i] && item.isOnline !== updated[i].isOnline
-            );
-            if (!changed) return latest;
-            return latest.map((item, i) => ({
-              ...item,
-              isOnline: updated[i] ? updated[i].isOnline : item.isOnline,
-            }));
-          });
-        });
-
-        return currentAgents;
-      });
-    };
-
-    checkHealth();
-    const interval = setInterval(checkHealth, 10000);
+    const interval = setInterval(() => {
+      void runHealthChecks();
+    }, 10000);
     return () => {
-      isMounted = false;
       clearInterval(interval);
     };
-  }, [authToken]);
+  }, [authToken, runHealthChecks]);
 
   const loadAgentData = useCallback(async () => {
     if (!authToken || !selectedAgentId) {
@@ -256,14 +274,17 @@ export default function Home() {
       return;
     }
 
+    const currentAgents = agentsRef.current;
     setIsLoading(true);
     setErrorMsg('');
 
     try {
       if (selectedAgentId === 'all') {
-        const targetAgents = agents.filter((a) => a.isOnline);
-        if (targetAgents.length === 0 && agents.length > 0) {
-          setErrorMsg('All registered agent nodes are currently offline.');
+        const targetAgents = currentAgents.filter((a) => a.isOnline);
+        if (targetAgents.length === 0 && currentAgents.length > 0) {
+          if (hasCheckedHealth) {
+            setErrorMsg('All registered agent nodes are currently offline.');
+          }
           setContainers([]);
           setImages([]);
           setVolumes([]);
@@ -296,7 +317,7 @@ export default function Home() {
         setImages(results.flatMap((r) => r.images));
         setVolumes(results.flatMap((r) => r.volumes));
       } else {
-        const targetAgent = agents.find((a) => a.id === selectedAgentId);
+        const targetAgent = currentAgents.find((a) => a.id === selectedAgentId);
         if (!targetAgent) {
           setContainers([]);
           setImages([]);
@@ -335,13 +356,13 @@ export default function Home() {
     } finally {
       setIsLoading(false);
     }
-  }, [authToken, selectedAgentId, agents]);
+  }, [authToken, selectedAgentId, hasCheckedHealth]);
 
   useEffect(() => {
     if (authToken && selectedAgentId) {
       loadAgentData();
     }
-  }, [authToken, selectedAgentId]);
+  }, [authToken, selectedAgentId, selectedOnline, hasCheckedHealth, loadAgentData]);
 
   const handleControlContainer = async (
     containerId: string,
@@ -376,17 +397,55 @@ export default function Home() {
   };
 
   const handlePruneImages = async () => {
-    if (!selectedAgent) return;
+    if (selectedAgentId === 'all') {
+      const targetAgents = agents.filter((a) => a.isOnline);
+      if (targetAgents.length === 0) {
+        alert('온라인 상태인 에이전트 노드가 없습니다.');
+        return;
+      }
+      try {
+        const results = await Promise.allSettled(
+          targetAgents.map(async (ag) => {
+            const res = await pruneImages(ag);
+            const reclaimedMB = Math.round((res.spaceReclaimed || 0) / 1024 / 1024);
+            await recordHistory(
+              ag.name,
+              ag.url,
+              'PRUNE_IMAGES',
+              `Pruned dangling images on ${ag.name}, reclaimed ${reclaimedMB} MB`
+            );
+            return res.spaceReclaimed || 0;
+          })
+        );
+        const succeeded = results.filter((r): r is PromiseFulfilledResult<number> => r.status === 'fulfilled');
+        const failed = results.filter((r) => r.status === 'rejected');
+        const totalReclaimedMB = Math.round(
+          succeeded.reduce((acc, r) => acc + r.value, 0) / 1024 / 1024
+        );
+        if (failed.length > 0) {
+          alert(`Pruned ${succeeded.length}/${targetAgents.length} nodes (${failed.length} failed). Reclaimed ${totalReclaimedMB} MB`);
+        } else {
+          alert(`Pruned successfully across ${succeeded.length} node(s)! Reclaimed ${totalReclaimedMB} MB`);
+        }
+        await loadAgentData();
+      } catch (err: any) {
+        alert(`Prune error: ${err.message}`);
+      }
+      return;
+    }
+
+    const targetAgent = agents.find((a) => a.id === selectedAgentId);
+    if (!targetAgent) return;
     try {
-      const res = await pruneImages(selectedAgent);
+      const res = await pruneImages(targetAgent);
       const reclaimedMB = Math.round((res.spaceReclaimed || 0) / 1024 / 1024);
       alert(`Pruned successfully! Reclaimed ${reclaimedMB} MB`);
 
       await recordHistory(
-        selectedAgent.name,
-        selectedAgent.url,
+        targetAgent.name,
+        targetAgent.url,
         'PRUNE_IMAGES',
-        `Pruned dangling images on ${selectedAgent.name}, reclaimed ${reclaimedMB} MB`
+        `Pruned dangling images on ${targetAgent.name}, reclaimed ${reclaimedMB} MB`
       );
 
       await loadAgentData();
@@ -437,6 +496,7 @@ export default function Home() {
         if (added) {
           setSelectedAgentId(added.id);
         }
+        void runHealthChecks(updatedList);
 
         await recordHistory(
           newAgent.name,
@@ -471,6 +531,7 @@ export default function Home() {
         if (selectedAgentId === id) {
           setSelectedAgentId(updatedList.length > 0 ? updatedList[0].id : '');
         }
+        void runHealthChecks(updatedList);
 
         await recordHistory(
           target.name,
@@ -1074,7 +1135,7 @@ export default function Home() {
                         >
                           {selectedAgentId === ag.id ? 'Active Node' : 'Select Node'}
                         </button>
-                        {currentUserRole !== 'monitor' && (
+                        {currentUserRole === 'admin' && (
                           <button
                             onClick={() => handleRemoveAgent(ag.id)}
                             className="text-xs p-1.5 bg-rose-950/40 hover:bg-rose-900/60 text-rose-400 border border-rose-900/50 rounded-lg transition"

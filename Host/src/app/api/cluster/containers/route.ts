@@ -15,8 +15,12 @@ export async function GET(request: Request) {
   const apiKeyHeader = request.headers.get('x-api-key') || '';
   const clusterApiKey = process.env.CLUSTER_API_KEY || '';
   let validApiKey = false;
-  if (clusterApiKey && apiKeyHeader.length === clusterApiKey.length && apiKeyHeader.length > 0) {
-    validApiKey = crypto.timingSafeEqual(Buffer.from(apiKeyHeader), Buffer.from(clusterApiKey));
+  if (clusterApiKey && apiKeyHeader) {
+    const headerBuf = Buffer.from(apiKeyHeader, 'utf-8');
+    const expectedBuf = Buffer.from(clusterApiKey, 'utf-8');
+    if (headerBuf.length === expectedBuf.length && headerBuf.length > 0) {
+      validApiKey = crypto.timingSafeEqual(headerBuf, expectedBuf);
+    }
   }
 
   if ((!session || !user) && !validApiKey) {

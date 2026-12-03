@@ -14,21 +14,45 @@ export default function IdleTimeoutGuard({
   onSessionTerminated,
   idleLimitSeconds = 600,
 }: IdleTimeoutGuardProps) {
+  const [effectiveLimitSeconds, setEffectiveLimitSeconds] = useState(idleLimitSeconds);
   const [remainingSeconds, setRemainingSeconds] = useState(idleLimitSeconds);
   const lastActivityRef = useRef<number>(Date.now());
   const lastServerPingRef = useRef<number>(Date.now());
   const terminatedRef = useRef(false);
+  const onTerminatedRef = useRef(onSessionTerminated);
+
+  useEffect(() => {
+    onTerminatedRef.current = onSessionTerminated;
+  }, [onSessionTerminated]);
+
+  useEffect(() => {
+    setEffectiveLimitSeconds(idleLimitSeconds);
+    setRemainingSeconds(idleLimitSeconds);
+  }, [idleLimitSeconds]);
+
+  useEffect(() => {
+    fetch('/api/config', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && typeof data.idleTimeoutSeconds === 'number' && data.idleTimeoutSeconds > 0) {
+          setEffectiveLimitSeconds(data.idleTimeoutSeconds);
+          setRemainingSeconds(data.idleTimeoutSeconds);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!isAuthenticated) {
       terminatedRef.current = false;
-      setRemainingSeconds(idleLimitSeconds);
+      setRemainingSeconds(effectiveLimitSeconds);
       return;
     }
 
     lastActivityRef.current = Date.now();
     lastServerPingRef.current = Date.now();
     terminatedRef.current = false;
+    setRemainingSeconds(effectiveLimitSeconds);
 
     const handleUserActivity = () => {
       const now = Date.now();
@@ -41,7 +65,7 @@ export default function IdleTimeoutGuard({
             if (res.status === 401 && !terminatedRef.current) {
               const data = await res.json().catch(() => ({}));
               terminatedRef.current = true;
-              onSessionTerminated(data.concurrentSessionBlocked ? 'concurrent_session' : 'idle_timeout');
+              onTerminatedRef.current(data.concurrentSessionBlocked ? 'concurrent_session' : 'idle_timeout');
             }
           })
           .catch(() => {});
@@ -51,9 +75,10 @@ export default function IdleTimeoutGuard({
     const events = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart'];
     events.forEach((ev) => window.addEventListener(ev, handleUserActivity, { passive: true }));
 
+    let pollTicks = 0;
     const timer = setInterval(async () => {
       const elapsedSec = Math.floor((Date.now() - lastActivityRef.current) / 1000);
-      const left = Math.max(0, idleLimitSeconds - elapsedSec);
+      const left = Math.max(0, effectiveLimitSeconds - elapsedSec);
       setRemainingSeconds(left);
 
       if (left <= 0 && !terminatedRef.current) {
@@ -65,12 +90,13 @@ export default function IdleTimeoutGuard({
             body: JSON.stringify({ reason: 'idle_timeout' }),
           });
         } catch {}
-        onSessionTerminated('idle_timeout');
+        onTerminatedRef.current('idle_timeout');
         return;
       }
 
       // Background session check every 15s (marked as X-Background-Poll so it does NOT reset idle timer)
-      if (elapsedSec % 15 === 0) {
+      pollTicks += 1;
+      if (pollTicks % 15 === 0) {
         try {
           const res = await fetch('/api/auth/me', {
             headers: { 'X-Background-Poll': 'true' },
@@ -79,7 +105,7 @@ export default function IdleTimeoutGuard({
           if (res.status === 401 && !terminatedRef.current) {
             const data = await res.json().catch(() => ({}));
             terminatedRef.current = true;
-            onSessionTerminated(data.concurrentSessionBlocked ? 'concurrent_session' : 'idle_timeout');
+            onTerminatedRef.current(data.concurrentSessionBlocked ? 'concurrent_session' : 'idle_timeout');
           }
         } catch {}
       }
@@ -89,7 +115,7 @@ export default function IdleTimeoutGuard({
       events.forEach((ev) => window.removeEventListener(ev, handleUserActivity));
       clearInterval(timer);
     };
-  }, [isAuthenticated, idleLimitSeconds, onSessionTerminated]);
+  }, [isAuthenticated, effectiveLimitSeconds]);
 
   if (!isAuthenticated) return null;
 
@@ -104,7 +130,7 @@ export default function IdleTimeoutGuard({
           ? 'bg-amber-950/90 border-amber-700 text-amber-200 animate-pulse'
           : 'bg-slate-900/85 border-slate-800 text-slate-400'
       }`}
-      title="10분 이상 미활동 시 보안 정책에 의해 자동 로그아웃됩니다."
+      title={`${Math.max(1, Math.round(effectiveLimitSeconds / 60))}분 이상 미활동 시 보안 정책에 의해 자동 로그아웃됩니다.`}
     >
       {isWarning ? (
         <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />

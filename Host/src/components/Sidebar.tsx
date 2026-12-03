@@ -120,7 +120,7 @@ export default function Sidebar({
               <p className="text-xs text-slate-500 italic px-2 py-2">No nodes registered</p>
             ) : (
               agents.map((ag) => {
-                const isSelected = !isHistoryActive && !isVolumesActive && selectedAgentId === ag.id;
+                const isSelected = !isHistoryActive && selectedAgentId === ag.id;
                 return (
                   <div
                     key={ag.id}

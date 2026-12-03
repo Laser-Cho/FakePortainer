@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import Navbar from '../../components/Navbar';
 import Sidebar from '../../components/Sidebar';
@@ -45,6 +45,28 @@ export default function HtopPage() {
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
   const [isPasswordChangeOpen, setIsPasswordChangeOpen] = useState(false);
   const [isTwoFactorOpen, setIsTwoFactorOpen] = useState(false);
+  const [appTitle, setAppTitle] = useState<string>('DockWatch');
+  const agentsRef = useRef<AgentConfig[]>([]);
+
+  useEffect(() => {
+    agentsRef.current = agents;
+  }, [agents]);
+
+  useEffect(() => {
+    fetch('/api/config', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.appTitle) {
+          setAppTitle(data.appTitle);
+          document.title = `${data.appTitle} - Server Htop`;
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSessionTerminated = useCallback(() => {
+    window.location.href = '/';
+  }, []);
 
   useEffect(() => {
     const checkAuth = async () => {
@@ -68,17 +90,44 @@ export default function HtopPage() {
     checkAuth();
   }, []);
 
+  const runHealthChecks = useCallback(async (list?: AgentConfig[]) => {
+    const targets = list ?? agentsRef.current;
+    if (targets.length === 0) return;
+
+    const results = await Promise.all(
+      targets.map(async (ag) => ({
+        url: ag.url,
+        isOnline: await checkAgentHealth(ag),
+      }))
+    );
+    const statusMap = new Map(results.map((r) => [r.url, r.isOnline]));
+
+    setAgents((latest) => {
+      let changed = false;
+      const next = latest.map((item) => {
+        const nextOnline = statusMap.has(item.url) ? statusMap.get(item.url)! : item.isOnline;
+        if (nextOnline !== item.isOnline) changed = true;
+        return { ...item, isOnline: nextOnline };
+      });
+      return changed ? next : latest;
+    });
+  }, []);
+
   const fetchWatchListAgents = useCallback(async () => {
     try {
       const res = await fetch('/api/agents', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        setAgents(data.agents || []);
+        const watchList: AgentConfig[] = data.agents || [];
+        setAgents(watchList);
+        if (watchList.length > 0) {
+          void runHealthChecks(watchList);
+        }
       }
     } catch (e) {
       console.error('Failed to fetch watch list agents', e);
     }
-  }, []);
+  }, [runHealthChecks]);
 
   useEffect(() => {
     if (authToken) {
@@ -88,35 +137,20 @@ export default function HtopPage() {
 
   useEffect(() => {
     if (!authToken) return;
-    let isMounted = true;
-    const checkHealth = async () => {
-      setAgents((currentAgents) => {
-        if (currentAgents.length === 0) return currentAgents;
-        Promise.all(
-          currentAgents.map(async (ag) => {
-            const isOnline = await checkAgentHealth(ag);
-            return { ...ag, isOnline };
-          })
-        ).then((updated) => {
-          if (isMounted) setAgents(updated);
-        });
-        return currentAgents;
-      });
-    };
-    checkHealth();
-    const intervalId = setInterval(checkHealth, 30000);
+    const intervalId = setInterval(() => {
+      void runHealthChecks();
+    }, 30000);
     return () => {
-      isMounted = false;
       clearInterval(intervalId);
     };
-  }, [authToken]);
+  }, [authToken, runHealthChecks]);
 
   const fetchHtopData = useCallback(async () => {
     if (!authToken || selectedAgentId === 'all') {
       setSysData(null);
       return;
     }
-    const agent = agents.find((a) => a.id === selectedAgentId);
+    const agent = agentsRef.current.find((a) => a.id === selectedAgentId);
     if (!agent) return;
 
     setIsLoading(true);
@@ -145,14 +179,14 @@ export default function HtopPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [authToken, selectedAgentId, agents]);
+  }, [authToken, selectedAgentId]);
 
   useEffect(() => {
     if (!authToken) return;
     fetchHtopData();
     const interval = setInterval(fetchHtopData, 5000);
     return () => clearInterval(interval);
-  }, [authToken, fetchHtopData]);
+  }, [authToken, agents.length, fetchHtopData]);
 
   const handleSort = (field: 'cpu' | 'mem') => {
     if (sortBy === field) {
@@ -200,12 +234,11 @@ export default function HtopPage() {
     <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100">
       <IdleTimeoutGuard
         isAuthenticated={!!authToken}
-        onSessionTerminated={() => {
-          window.location.href = '/';
-        }}
+        onSessionTerminated={handleSessionTerminated}
       />
 
       <Navbar
+        appTitle={appTitle}
         agents={agents}
         selectedAgentId={selectedAgentId}
         onSelectAgent={setSelectedAgentId}
@@ -308,7 +341,7 @@ export default function HtopPage() {
                         <span className="text-xs font-bold uppercase tracking-wider">CPU Usage</span>
                       </div>
                       <div className="flex items-baseline space-x-2">
-                        <span className="text-3xl font-bold text-slate-100">{sysData.cpu.load.toFixed(1)}%</span>
+                        <span className="text-3xl font-bold text-slate-100">{(sysData.cpu?.load ?? 0).toFixed(1)}%</span>
                       </div>
                     </div>
                     <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-center">
@@ -318,10 +351,10 @@ export default function HtopPage() {
                       </div>
                       <div className="flex items-baseline space-x-2">
                         <span className="text-3xl font-bold text-slate-100">
-                          {((sysData.mem.used / sysData.mem.total) * 100).toFixed(1)}%
+                          {sysData.mem?.total > 0 ? (((sysData.mem.used ?? 0) / sysData.mem.total) * 100).toFixed(1) : '0.0'}%
                         </span>
                         <span className="text-xs text-slate-500">
-                          / {(sysData.mem.total / 1024 / 1024 / 1024).toFixed(1)} GB
+                          / {((sysData.mem?.total ?? 0) / 1024 / 1024 / 1024).toFixed(1)} GB
                         </span>
                       </div>
                     </div>
@@ -348,8 +381,8 @@ export default function HtopPage() {
                               <td className="px-4 py-2 font-medium text-slate-200 truncate max-w-[200px]" title={proc.name}>
                                 {proc.name}
                               </td>
-                              <td className="px-4 py-2 font-mono text-xs text-emerald-400">{proc.cpu.toFixed(1)}%</td>
-                              <td className="px-4 py-2 font-mono text-xs text-purple-400">{proc.mem.toFixed(1)}%</td>
+                              <td className="px-4 py-2 font-mono text-xs text-emerald-400">{(proc.cpu ?? 0).toFixed(1)}%</td>
+                              <td className="px-4 py-2 font-mono text-xs text-purple-400">{(proc.mem ?? 0).toFixed(1)}%</td>
                               <td className="px-4 py-2">
                                 <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 uppercase tracking-wide">
                                   {proc.state || 'UNK'}

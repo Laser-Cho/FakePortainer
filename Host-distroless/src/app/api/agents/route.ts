@@ -77,7 +77,10 @@ export async function POST(request: Request) {
       const trimmed = l.trim();
       if (!trimmed || trimmed.startsWith('#')) return false;
       const parts = trimmed.split('|').map((p) => p.trim());
-      const existingUrl = parts.length >= 2 ? parts[1] : parts[0];
+      let existingUrl = parts.length >= 2 ? parts[1] : parts[0];
+      if (!existingUrl.startsWith('http://') && !existingUrl.startsWith('https://')) {
+        existingUrl = `http://${existingUrl}`;
+      }
       return existingUrl.replace(/\/$/, '') === targetUrl;
     });
 
@@ -115,17 +118,17 @@ export async function DELETE(request: Request) {
   if (!session || !user || user.isLocked) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (user.role === 'monitor') {
+  if (user.role !== 'admin') {
     addSystemLog({
       clientIp,
       user: user.username,
       userRealName: user.name,
       category: 'ACCESS_DENIED',
-      level: 'WARN',
-      action: 'MONITOR_AGENT_DELETE_DENIED',
-      detail: `모니터링 계정 '${user.username}'의 에이전트 노드 삭제 시도 차단 (IP: ${clientIp})`,
+      level: 'ERROR',
+      action: 'AGENT_DELETE_ADMIN_REQUIRED',
+      detail: `비관리자 계정 '${user.username}' (${user.role})의 에이전트 노드 삭제 시도 차단 (IP: ${clientIp})`,
     });
-    return NextResponse.json({ error: 'Permission denied' }, { status: 403 });
+    return NextResponse.json({ error: '관리자 권한이 필요합니다.' }, { status: 403 });
   }
 
   try {
@@ -138,13 +141,29 @@ export async function DELETE(request: Request) {
 
     const existingContent = readWatchListContent();
     if (!existingContent) {
-      return NextResponse.json({ agents: [], success: true });
+      return NextResponse.json({ error: '삭제할 에이전트 노드를 찾을 수 없습니다.' }, { status: 404 });
+    }
+
+    let normalizedTargetUrl = '';
+    if (url) {
+      normalizedTargetUrl = String(url).trim();
+      if (!normalizedTargetUrl.startsWith('http://') && !normalizedTargetUrl.startsWith('https://')) {
+        normalizedTargetUrl = `http://${normalizedTargetUrl}`;
+      }
+      normalizedTargetUrl = normalizedTargetUrl.replace(/\/$/, '');
     }
 
     const lines = existingContent.split(/\r?\n/);
-    const filteredLines = lines.filter((line) => {
+    let removedCount = 0;
+    const filteredLines = lines.filter((line, index) => {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith('#')) return true;
+
+      const lineId = `watch-agent-${index + 1}`;
+      if (id && lineId === String(id)) {
+        removedCount++;
+        return false;
+      }
 
       const parts = trimmed.split('|').map((p) => p.trim());
       let lineUrl = parts.length >= 2 ? parts[1] : parts[0];
@@ -153,18 +172,17 @@ export async function DELETE(request: Request) {
       }
       lineUrl = lineUrl.replace(/\/$/, '');
 
-      if (url) {
-        let normalizedTarget = String(url).trim();
-        if (!normalizedTarget.startsWith('http://') && !normalizedTarget.startsWith('https://')) {
-          normalizedTarget = `http://${normalizedTarget}`;
-        }
-        normalizedTarget = normalizedTarget.replace(/\/$/, '');
-
-        if (lineUrl === normalizedTarget) return false;
+      if (normalizedTargetUrl && lineUrl === normalizedTargetUrl) {
+        removedCount++;
+        return false;
       }
 
       return true;
     });
+
+    if (removedCount === 0) {
+      return NextResponse.json({ error: '삭제할 에이전트 노드를 찾을 수 없습니다.' }, { status: 404 });
+    }
 
     const newContent = filteredLines.join('\n').trim() + '\n';
     writeWatchListContent(newContent);

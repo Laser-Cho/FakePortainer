@@ -35,6 +35,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
   const [successMsg, setSuccessMsg] = useState('');
 
   const [showExpiredModal, setShowExpiredModal] = useState(false);
+  const [isPasswordResetForced, setIsPasswordResetForced] = useState(false);
   const [expiredUsername, setExpiredUsername] = useState('');
 
   if (!isOpen) return null;
@@ -77,6 +78,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
       if (res.ok && data.success) {
         if (data.requirePasswordChange) {
           setExpiredUsername(data.username || loginUsername);
+          setIsPasswordResetForced(true);
           setShowExpiredModal(true);
           return;
         }
@@ -271,6 +273,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                   type="button"
                   onClick={() => {
                     setExpiredUsername(loginUsername);
+                    setIsPasswordResetForced(false);
                     setShowExpiredModal(true);
                   }}
                   className="text-[11px] text-slate-500 hover:text-blue-400 underline transition"
@@ -392,11 +395,15 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
       {showExpiredModal && (
         <PasswordChangeModal
           isOpen={showExpiredModal}
-          onClose={() => setShowExpiredModal(false)}
+          onClose={() => {
+            setShowExpiredModal(false);
+            setIsPasswordResetForced(false);
+          }}
           username={expiredUsername}
-          isExpiredPrompt={true}
+          isExpiredPrompt={isPasswordResetForced}
           onSuccess={() => {
             setShowExpiredModal(false);
+            setIsPasswordResetForced(false);
             setError('');
             setSuccessMsg('비밀번호가 재설정되었습니다. 새 비밀번호로 로그인해 주세요.');
             setActiveTab('login');

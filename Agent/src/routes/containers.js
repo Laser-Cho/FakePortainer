@@ -112,7 +112,7 @@ router.post('/:id/restart', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const container = docker.getContainer(req.params.id);
-    const force = req.query.force === 'true';
+    const force = req.query.force !== 'false';
     const removeVolumes = req.query.v === 'true' || req.query.removeVolumes === 'true';
 
     let volumeNames = [];
@@ -127,7 +127,7 @@ router.delete('/:id', async (req, res) => {
       }
     }
 
-    await container.remove({ force: force || true, v: removeVolumes });
+    await container.remove({ force, v: removeVolumes });
 
     // Explicitly delete named volumes if requested
     if (removeVolumes && volumeNames.length > 0) {

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, KeyRound, CheckCircle2, AlertCircle, ShieldAlert } from 'lucide-react';
 
 interface PasswordChangeModalProps {
@@ -22,9 +22,24 @@ export default function PasswordChangeModal({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setTargetUsername(username);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setTotpCode('');
+      setRequiresTwoFactor(false);
+      setError('');
+      setSuccessMsg('');
+    }
+  }, [isOpen, username]);
 
   if (!isOpen) return null;
 
@@ -65,10 +80,16 @@ export default function PasswordChangeModal({
           username: targetUsername || username,
           currentPassword,
           newPassword,
+          totpCode: requiresTwoFactor ? totpCode : undefined,
         }),
       });
 
       const data = await res.json();
+      if (data.requiresTwoFactor) {
+        setRequiresTwoFactor(true);
+        setError(data.error || '2단계 인증(OTP) 6자리 코드를 입력해 주세요.');
+        return;
+      }
       if (res.ok && data.success) {
         setSuccessMsg(data.message || '비밀번호가 성공적으로 변경되었습니다. (90일 유효기간 갱신)');
         setTimeout(() => {
@@ -187,6 +208,24 @@ export default function PasswordChangeModal({
               }`}
             />
           </div>
+
+          {requiresTwoFactor && (
+            <div className="bg-emerald-950/30 border border-emerald-800/60 rounded-xl p-3 space-y-2">
+              <label className="block text-xs font-semibold text-emerald-300">
+                2단계 인증(OTP) 6자리 코드
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={6}
+                autoFocus
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="123456"
+                className="w-full bg-slate-950 border border-emerald-700 rounded-xl px-3.5 py-2 text-sm font-mono tracking-widest text-slate-100 focus:outline-none focus:border-emerald-400"
+              />
+            </div>
+          )}
 
           <div className="pt-2">
             <button

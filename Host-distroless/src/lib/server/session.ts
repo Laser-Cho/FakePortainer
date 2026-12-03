@@ -182,14 +182,16 @@ export function getSessionUser(
   const isBgPoll =
     options?.isBackgroundPoll ?? request.headers.get('x-background-poll') === 'true';
 
+  let effectiveLastActivityMs = lastActivityMs;
   if (!isBgPoll) {
-    touchUserActivity(user.id, session.sessionId);
+    effectiveLastActivityMs = touchUserActivity(user.id, session.sessionId);
   }
 
   if (!options?.allowExpiredPassword && (isPasswordExpired(user.passwordChangedAt) || user.mustChangePassword)) {
     return { session: null, user, errorReason: 'PASSWORD_EXPIRED' };
   }
 
-  const idleRemainingSeconds = Math.max(0, Math.floor((idleTimeoutMs - elapsedMs) / 1000));
+  const effectiveElapsedMs = Math.max(0, Date.now() - effectiveLastActivityMs);
+  const idleRemainingSeconds = Math.max(0, Math.floor((idleTimeoutMs - effectiveElapsedMs) / 1000));
   return { session, user, idleRemainingSeconds };
 }

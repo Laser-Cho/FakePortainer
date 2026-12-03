@@ -68,7 +68,7 @@ export default function ContainerTable({
               <th className="px-6 py-4">Docker Compose File</th>
               <th className="px-6 py-4">Docker Network / Bridge</th>
               <th className="px-6 py-4">Ports</th>
-              {currentUserRole !== 'monitor' && <th className="px-6 py-4 text-right">Actions</th>}
+              <th className="px-6 py-4 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800">
@@ -186,43 +186,47 @@ export default function ContainerTable({
                     )}
                   </td>
 
-                  {currentUserRole !== 'monitor' && (
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end space-x-1">
-                        {isRunning ? (
+                  <td className="px-6 py-4 text-right">
+                    <div className="flex items-center justify-end space-x-1">
+                      {currentUserRole !== 'monitor' && (
+                        <>
+                          {isRunning ? (
+                            <button
+                              onClick={() => setActiveModal({ container, action: 'stop' })}
+                              title="Stop Container"
+                              className="p-1.5 rounded-md hover:bg-rose-950/50 text-rose-400 hover:text-rose-300 transition"
+                            >
+                              <Square className="w-4 h-4" />
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => setActiveModal({ container, action: 'start' })}
+                              title="Start Container"
+                              className="p-1.5 rounded-md hover:bg-emerald-950/50 text-emerald-400 hover:text-emerald-300 transition"
+                            >
+                              <Play className="w-4 h-4" />
+                            </button>
+                          )}
+
                           <button
-                            onClick={() => setActiveModal({ container, action: 'stop' })}
-                            title="Stop Container"
-                            className="p-1.5 rounded-md hover:bg-rose-950/50 text-rose-400 hover:text-rose-300 transition"
+                            onClick={() => setActiveModal({ container, action: 'restart' })}
+                            title="Restart Container"
+                            className="p-1.5 rounded-md hover:bg-blue-950/50 text-blue-400 hover:text-blue-300 transition"
                           >
-                            <Square className="w-4 h-4" />
+                            <RotateCw className="w-4 h-4" />
                           </button>
-                        ) : (
-                          <button
-                            onClick={() => setActiveModal({ container, action: 'start' })}
-                            title="Start Container"
-                            className="p-1.5 rounded-md hover:bg-emerald-950/50 text-emerald-400 hover:text-emerald-300 transition"
-                          >
-                            <Play className="w-4 h-4" />
-                          </button>
-                        )}
+                        </>
+                      )}
 
-                        <button
-                          onClick={() => setActiveModal({ container, action: 'restart' })}
-                          title="Restart Container"
-                          className="p-1.5 rounded-md hover:bg-blue-950/50 text-blue-400 hover:text-blue-300 transition"
-                        >
-                          <RotateCw className="w-4 h-4" />
-                        </button>
+                      <button
+                        onClick={() => onOpenLogs(container)}
+                        title="View Realtime Logs"
+                        className="p-1.5 rounded-md hover:bg-slate-800 text-amber-400 hover:text-amber-300 transition"
+                      >
+                        <FileText className="w-4 h-4" />
+                      </button>
 
-                        <button
-                          onClick={() => onOpenLogs(container)}
-                          title="View Realtime Logs"
-                          className="p-1.5 rounded-md hover:bg-slate-800 text-amber-400 hover:text-amber-300 transition"
-                        >
-                          <FileText className="w-4 h-4" />
-                        </button>
-
+                      {currentUserRole !== 'monitor' && (
                         <button
                           onClick={() => setActiveModal({ container, action: 'remove' })}
                           title="Remove Container"
@@ -230,9 +234,9 @@ export default function ContainerTable({
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
-                      </div>
-                    </td>
-                  )}
+                      )}
+                    </div>
+                  </td>
                 </tr>
               );
             })}

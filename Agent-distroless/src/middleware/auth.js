@@ -24,6 +24,12 @@ const authMiddleware = (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, AGENT_SECRET_TOKEN, { algorithms: ['HS256'] });
+    if (decoded && decoded.scope === 'ws-logs') {
+      return res.status(403).json({ error: 'WebSocket log token cannot be used for HTTP API access' });
+    }
+    if (decoded && decoded.role === 'monitor' && req.method !== 'GET') {
+      return res.status(403).json({ error: 'Monitor role cannot perform write actions' });
+    }
     req.user = decoded;
     return next();
   } catch (err) {

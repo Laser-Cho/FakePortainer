@@ -107,12 +107,38 @@ export async function GET(request: Request) {
   return NextResponse.json({ logs, integrity }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
+const VALID_CATEGORIES = new Set([
+  'LOGIN_SUCCESS',
+  'LOGIN_FAILURE',
+  'ACCESS_DENIED',
+  'USER_MGMT',
+  'ROLE_CHANGE',
+  'OPERATION',
+  'EVENT',
+  'SECURITY_ALERT',
+  'LOG_REVIEW',
+]);
+const VALID_LEVELS = new Set(['INFO', 'WARN', 'ERROR']);
+
 export async function POST(request: Request) {
   const clientIp = getClientIp(request);
   const { session, user } = getSessionUser(request);
 
   if (!session || !user) {
     return NextResponse.json({ error: '인증이 필요합니다.' }, { status: 401 });
+  }
+
+  if (user.role !== 'admin') {
+    addSystemLog({
+      clientIp,
+      user: user.username,
+      userRealName: user.name,
+      category: 'ACCESS_DENIED',
+      level: 'ERROR',
+      action: 'SYSTEM_LOG_WRITE_DENIED',
+      detail: `비관리자 계정 '${user.username}' (${user.role})의 시스템 보안 로그 직접 기록 시도 차단 (IP: ${clientIp})`,
+    });
+    return NextResponse.json({ error: '시스템 보안 로그는 관리자만 기록할 수 있습니다.' }, { status: 403 });
   }
 
   try {
@@ -123,14 +149,27 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'category, action, and detail are required' }, { status: 400 });
     }
 
+    if (!VALID_CATEGORIES.has(String(category))) {
+      return NextResponse.json({ error: '유효하지 않은 로그 카테고리입니다.' }, { status: 400 });
+    }
+    if (level !== undefined && !VALID_LEVELS.has(String(level))) {
+      return NextResponse.json({ error: '유효하지 않은 로그 레벨입니다.' }, { status: 400 });
+    }
+
+    const cleanAction = String(action).trim().slice(0, 100);
+    const cleanDetail = String(detail).trim().slice(0, 2000);
+    if (!cleanAction || !cleanDetail) {
+      return NextResponse.json({ error: 'action and detail cannot be empty' }, { status: 400 });
+    }
+
     const log = addSystemLog({
       clientIp,
       user: user.username,
       userRealName: user.name,
       category,
       level,
-      action,
-      detail,
+      action: cleanAction,
+      detail: cleanDetail,
     });
 
     return NextResponse.json({ success: true, log });
