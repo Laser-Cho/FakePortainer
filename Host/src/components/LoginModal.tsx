@@ -28,7 +28,6 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
-  const [regRole, setRegRole] = useState<'user' | 'monitor'>('user');
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
@@ -125,7 +124,6 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
           password: regPassword,
           name: regName,
           email: regEmail,
-          role: regRole,
         }),
       });
 
@@ -322,15 +320,11 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-400 mb-1">계정 유형 (Role)</label>
-                <select
-                  value={regRole}
-                  onChange={(e) => setRegRole(e.target.value as 'user' | 'monitor')}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
-                >
-                  <option value="monitor">모니터링 (Read-only)</option>
-                  <option value="user">일반 계정 (도커 제어, 관리자 승격 별도)</option>
-                </select>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">초기 계정 권한 (Initial Role)</label>
+                <div className="w-full bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-xs text-emerald-300 font-semibold flex items-center justify-between">
+                  <span>MONITOR (보기 전용 / Read-only)</span>
+                  <span className="text-[10px] text-slate-400 font-normal">승인 후 관리자 승격</span>
+                </div>
               </div>
 
               <div>
@@ -373,7 +367,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
               <div className="bg-slate-950/80 border border-slate-800/80 p-2.5 rounded-xl text-[11px] text-slate-400 flex items-start space-x-2">
                 <AlertCircle className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />
                 <span>
-                  1인 1계정 원칙 및 90일 비밀번호 주기·10분 무활동 자동 잠금이 적용됩니다. 관리자 권한은 승인 후 관리자가 부여합니다.
+                  신규 가입 계정은 보안 원칙에 따라 초기 보기 전용(모니터링) 권한으로 생성되며, 제어(일반)·관리자 권한은 승인 후 관리자가 부여합니다. (1인 1계정·90일 비밀번호 주기·10분 무활동 잠금 적용)
                 </span>
               </div>
 

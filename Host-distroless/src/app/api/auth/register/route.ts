@@ -16,7 +16,7 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const { username, password, name, email, role } = body;
+    const { username, password, name, email } = body;
 
     if (!username || !password || !name || !email) {
       return NextResponse.json(
@@ -25,9 +25,9 @@ export async function POST(request: Request) {
       );
     }
 
-    // Security policy: public self-registration cannot grant 'admin' role.
-    // Only 'monitor' or 'user' can be requested; admin promotion must be done by an existing admin.
-    const safeRole: 'user' | 'monitor' = role === 'monitor' ? 'monitor' : 'user';
+    // Security policy: all public self-registrations start as read-only 'monitor'.
+    // Promotion to 'user' or 'admin' must be performed by an existing administrator.
+    const safeRole: 'monitor' = 'monitor';
 
     const result = createUser({
       username,
@@ -64,7 +64,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: true,
-        message: '회원가입이 완료되었습니다. 생성한 계정으로 로그인해 주세요.',
+        message: '회원가입이 완료되었습니다. 초기 권한은 보기 전용(모니터링)이며, 제어 권한이 필요한 경우 관리자에게 승격을 요청해 주세요.',
         user: {
           username: created.username,
           name: created.name,

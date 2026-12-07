@@ -346,7 +346,7 @@ export function createUser(data: {
     passwordHash: hash,
     salt,
     passwordHistory: [{ hash, salt }],
-    role: data.role || 'user',
+    role: data.role || 'monitor',
     createdAt: now,
     passwordChangedAt: now,
     failedLoginAttempts: 0,

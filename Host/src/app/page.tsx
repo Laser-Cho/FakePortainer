@@ -749,7 +749,10 @@ export default function Home() {
                   });
                   const data = await res.json();
                   if (res.ok && data.success) {
-                    if (successEl) successEl.innerText = '회원가입이 완료되었습니다! 로그인 탭에서 로그인해 주세요.';
+                    if (successEl) {
+                      successEl.innerText =
+                        data.message || '회원가입이 완료되었습니다! 초기 권한은 보기 전용(모니터링)입니다. 로그인 탭에서 로그인해 주세요.';
+                    }
                     setTimeout(() => setGateTab('login'), 1500);
                   } else {
                     if (errorEl) errorEl.innerText = data.error || '회원가입에 실패했습니다.';
@@ -828,6 +831,10 @@ export default function Home() {
                   placeholder="비밀번호 다시 입력"
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
                 />
+              </div>
+
+              <div className="bg-slate-950/80 border border-slate-800/80 px-3 py-2 rounded-xl text-[11px] text-slate-400">
+                신규 가입 계정은 <span className="text-emerald-300 font-semibold">보기 전용(MONITOR)</span> 권한으로 생성되며, 제어 권한이 필요한 경우 관리자의 승격이 필요합니다.
               </div>
 
               <button
