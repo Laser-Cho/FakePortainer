@@ -64,7 +64,7 @@ export default function Navbar({
             >
               {agents.length === 0 ? (
                 <option value="" disabled className="bg-slate-900 text-slate-400">
-                  No Agents Registered
+                  {currentUserRole === 'admin' ? 'No Agents Registered' : '접근 가능한 노드 없음'}
                 </option>
               ) : (
                 <>
@@ -94,7 +94,7 @@ export default function Navbar({
             )}
           </div>
 
-          {currentUserRole !== 'monitor' && (
+          {currentUserRole === 'admin' && (
             <button
               onClick={onOpenAddAgent}
               className="flex items-center space-x-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm px-3 py-1.5 rounded-lg border border-slate-700 transition"

@@ -2,8 +2,11 @@ import { NextResponse } from 'next/server';
 import { getSessionUser } from '../../../lib/server/session';
 import { getWatchListAgents } from '../../../lib/server/agentStore';
 import { signAgentJwt } from '../../../lib/server/cryptoUtil';
+import { canViewNode } from '../../../lib/permissions';
+import { addSystemLog, getClientIp } from '../../../lib/server/systemLogStore';
 
 export async function POST(request: Request) {
+  const clientIp = getClientIp(request);
   const { session, user } = getSessionUser(request);
   if (!session || !user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -25,6 +28,19 @@ export async function POST(request: Request) {
     const matched = agents.find((a) => a.url === normalized);
     if (!matched || !matched.token) {
       return NextResponse.json({ error: 'Registered agent not found' }, { status: 403 });
+    }
+
+    if (!canViewNode(user.role, user.nodePermissions, matched.url)) {
+      addSystemLog({
+        clientIp,
+        user: user.username,
+        userRealName: user.name,
+        category: 'ACCESS_DENIED',
+        level: 'WARN',
+        action: 'NODE_WS_LOG_DENIED',
+        detail: `사용자 '${user.username}'의 미허용 노드 '${matched.name}' 컨테이너 실시간 로그(WS) 접근 차단 (IP: ${clientIp})`,
+      });
+      return NextResponse.json({ error: '이 노드의 컨테이너 로그에 접근할 권한이 없습니다.' }, { status: 403 });
     }
 
     // Short-lived 5-minute scoped JWT so raw AGENT_SECRET_TOKEN is never exposed to the browser

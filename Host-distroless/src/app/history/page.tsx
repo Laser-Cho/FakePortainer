@@ -8,7 +8,9 @@ import PasswordChangeModal from '../../components/PasswordChangeModal';
 import PasswordReauthModal from '../../components/PasswordReauthModal';
 import TwoFactorModal from '../../components/TwoFactorModal';
 import IdleTimeoutGuard from '../../components/IdleTimeoutGuard';
-import { AgentConfig, HistoryLogItem, SystemLogItem, UserProfile } from '../../lib/types';
+import NodePermissionsModal from '../../components/NodePermissionsModal';
+import { AgentConfig, HistoryLogItem, NodePermission, SystemLogItem, UserProfile } from '../../lib/types';
+import { summarizeNodePermissions } from '../../lib/permissions';
 import { checkAgentHealth } from '../../lib/api';
 import {
   RefreshCw,
@@ -30,6 +32,7 @@ import {
   ClipboardCheck,
   Archive,
   Network,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 export default function HistoryPage() {
@@ -54,7 +57,13 @@ export default function HistoryPage() {
   const [isPasswordChangeOpen, setIsPasswordChangeOpen] = useState(false);
   const [isTwoFactorOpen, setIsTwoFactorOpen] = useState(false);
   const [isReauthOpen, setIsReauthOpen] = useState(false);
-  const [pendingReauthAction, setPendingReauthAction] = useState<'users' | 'backup' | null>(null);
+  const [pendingReauthAction, setPendingReauthAction] = useState<'users' | 'backup' | 'node_permissions' | null>(null);
+  const [permModalUser, setPermModalUser] = useState<UserProfile | null>(null);
+  const [pendingNodePermSave, setPendingNodePermSave] = useState<{
+    userId: string;
+    nodePermissions: Record<string, NodePermission>;
+    approvalNote: string;
+  } | null>(null);
 
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<string | null>(null);
@@ -350,7 +359,12 @@ export default function HistoryPage() {
       });
       const data = await res.json();
       if (res.ok) {
-        showNotification('success', `'${username}' 권한이 ${newRole}(으)로 변경되었습니다.`);
+        showNotification(
+          'success',
+          newRole === 'user'
+            ? `'${username}' 권한이 USER로 변경되었습니다. '노드별 권한' 버튼에서 노드별 뷰어·변경 권한을 설정하세요.`
+            : `'${username}' 권한이 ${newRole}(으)로 변경되었습니다.`
+        );
         fetchUsers();
         fetchSystemLogs();
       } else if (data.requireReauth) {
@@ -358,6 +372,41 @@ export default function HistoryPage() {
         setIsReauthOpen(true);
       } else {
         showNotification('error', data.error || '권한 변경 실패');
+      }
+    } catch (e: any) {
+      showNotification('error', e.message);
+    }
+  };
+
+  const handleSaveNodePermissions = async (
+    userId: string,
+    nodePermissions: Record<string, NodePermission>,
+    approvalNote: string
+  ) => {
+    try {
+      const res = await fetch('/api/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          action: 'update_node_permissions',
+          nodePermissions,
+          approvalNote,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showNotification('success', data.message || '노드별 권한 설정이 저장되었습니다.');
+        setPermModalUser(null);
+        setPendingNodePermSave(null);
+        fetchUsers();
+        fetchSystemLogs();
+      } else if (data.requireReauth) {
+        setPendingNodePermSave({ userId, nodePermissions, approvalNote });
+        setPendingReauthAction('node_permissions');
+        setIsReauthOpen(true);
+      } else {
+        showNotification('error', data.error || '노드별 권한 설정 실패');
       }
     } catch (e: any) {
       showNotification('error', e.message);
@@ -1048,6 +1097,7 @@ export default function HistoryPage() {
                       <th className="py-3 px-4">사용자 아이디</th>
                       <th className="py-3 px-4">실명 / 이메일</th>
                       <th className="py-3 px-4">역할 (Role)</th>
+                      <th className="py-3 px-4">노드별 권한</th>
                       <th className="py-3 px-4">접속 허용 IP / 2FA</th>
                       <th className="py-3 px-4">비밀번호 (90일)</th>
                       <th className="py-3 px-4">계정 상태</th>
@@ -1055,7 +1105,9 @@ export default function HistoryPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 text-xs">
-                    {filteredUsers.map((u) => (
+                    {filteredUsers.map((u) => {
+                      const permSummary = summarizeNodePermissions(u.role, u.nodePermissions, agents);
+                      return (
                       <tr key={u.id} className="hover:bg-slate-800/40 transition">
                         <td className="py-3 px-4 font-bold text-blue-400 font-mono">
                           <div>{u.username}</div>
@@ -1092,6 +1144,28 @@ export default function HistoryPage() {
                               ADMIN (시스템 관리자)
                             </option>
                           </select>
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          {u.role === 'admin' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-800/60 text-[10px] font-semibold">
+                              전체 노드 관리
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => setPermModalUser(u)}
+                              className="inline-flex items-center space-x-1.5 text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition"
+                              title="노드별 접근/뷰어/변경 권한 설정"
+                            >
+                              <SlidersHorizontal className="w-3 h-3 text-blue-400 shrink-0" />
+                              <span>
+                                {agents.length === 0
+                                  ? '노드 없음'
+                                  : u.role === 'user'
+                                  ? `변경 ${permSummary.modify} · 뷰어 ${permSummary.view} · 차단 ${permSummary.none}`
+                                  : `뷰어 ${permSummary.view} · 차단 ${permSummary.none}`}
+                              </span>
+                            </button>
+                          )}
                         </td>
                         <td className="py-3 px-4 space-y-1">
                           <button
@@ -1164,7 +1238,8 @@ export default function HistoryPage() {
                           )}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1189,12 +1264,28 @@ export default function HistoryPage() {
         onClose={() => {
           setIsReauthOpen(false);
           setPendingReauthAction(null);
+          setPendingNodePermSave(null);
         }}
         onVerified={() => {
           if (pendingReauthAction === 'users') fetchUsers();
           if (pendingReauthAction === 'backup') handleDownloadBackup();
+          if (pendingReauthAction === 'node_permissions' && pendingNodePermSave) {
+            void handleSaveNodePermissions(
+              pendingNodePermSave.userId,
+              pendingNodePermSave.nodePermissions,
+              pendingNodePermSave.approvalNote
+            );
+          }
           setPendingReauthAction(null);
         }}
+      />
+
+      <NodePermissionsModal
+        isOpen={!!permModalUser}
+        user={permModalUser}
+        agents={agents}
+        onClose={() => setPermModalUser(null)}
+        onSave={handleSaveNodePermissions}
       />
 
       <TwoFactorModal

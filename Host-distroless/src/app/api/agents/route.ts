@@ -6,6 +6,8 @@ import {
 } from '../../../lib/server/agentStore';
 import { addSystemLog, getClientIp } from '../../../lib/server/systemLogStore';
 import { getSessionUser } from '../../../lib/server/session';
+import { getEffectiveNodePermission } from '../../../lib/permissions';
+import { removeNodePermissionsByUrls } from '../../../lib/server/userStore';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +19,13 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const agents = getSafeWatchListAgents();
+  const agents = getSafeWatchListAgents()
+    .map((ag) => ({
+      ...ag,
+      permission: getEffectiveNodePermission(user.role, user.nodePermissions, ag.url),
+    }))
+    .filter((ag) => ag.permission !== 'none');
+
   return NextResponse.json({ agents }, { headers: { 'Cache-Control': 'no-store, max-age=0' } });
 }
 
@@ -27,17 +35,17 @@ export async function POST(request: Request) {
   if (!session || !user || user.isLocked) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (user.role === 'monitor') {
+  if (user.role !== 'admin') {
     addSystemLog({
       clientIp,
       user: user.username,
       userRealName: user.name,
       category: 'ACCESS_DENIED',
-      level: 'WARN',
-      action: 'MONITOR_AGENT_ADD_DENIED',
-      detail: `모니터링 계정 '${user.username}'의 에이전트 노드 등록 시도 차단 (IP: ${clientIp})`,
+      level: 'ERROR',
+      action: 'AGENT_ADD_ADMIN_REQUIRED',
+      detail: `비관리자 계정 '${user.username}' (${user.role})의 에이전트 노드 등록 시도 차단 (IP: ${clientIp})`,
     });
-    return NextResponse.json({ error: 'Permission denied' }, { status: 403 });
+    return NextResponse.json({ error: '관리자 권한이 필요합니다.' }, { status: 403 });
   }
 
   try {
@@ -104,7 +112,10 @@ export async function POST(request: Request) {
       });
     }
 
-    const agents = getSafeWatchListAgents();
+    const agents = getSafeWatchListAgents().map((ag) => ({
+      ...ag,
+      permission: getEffectiveNodePermission(user.role, user.nodePermissions, ag.url),
+    }));
     return NextResponse.json({ agents, success: true }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err: any) {
     console.error('[WatchList API POST Error]', err);
@@ -155,15 +166,10 @@ export async function DELETE(request: Request) {
 
     const lines = existingContent.split(/\r?\n/);
     let removedCount = 0;
+    const removedUrls: string[] = [];
     const filteredLines = lines.filter((line, index) => {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith('#')) return true;
-
-      const lineId = `watch-agent-${index + 1}`;
-      if (id && lineId === String(id)) {
-        removedCount++;
-        return false;
-      }
 
       const parts = trimmed.split('|').map((p) => p.trim());
       let lineUrl = parts.length >= 2 ? parts[1] : parts[0];
@@ -172,8 +178,16 @@ export async function DELETE(request: Request) {
       }
       lineUrl = lineUrl.replace(/\/$/, '');
 
+      const lineId = `watch-agent-${index + 1}`;
+      if (id && lineId === String(id)) {
+        removedCount++;
+        removedUrls.push(lineUrl);
+        return false;
+      }
+
       if (normalizedTargetUrl && lineUrl === normalizedTargetUrl) {
         removedCount++;
+        removedUrls.push(lineUrl);
         return false;
       }
 
@@ -186,6 +200,7 @@ export async function DELETE(request: Request) {
 
     const newContent = filteredLines.join('\n').trim() + '\n';
     writeWatchListContent(newContent);
+    removeNodePermissionsByUrls(removedUrls);
 
     addSystemLog({
       clientIp,
@@ -197,7 +212,10 @@ export async function DELETE(request: Request) {
       detail: `에이전트 노드 등록 해제: ${url || id} (IP: ${clientIp})`,
     });
 
-    const agents = getSafeWatchListAgents();
+    const agents = getSafeWatchListAgents().map((ag) => ({
+      ...ag,
+      permission: getEffectiveNodePermission(user.role, user.nodePermissions, ag.url),
+    }));
     return NextResponse.json({ agents, success: true }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err: any) {
     console.error('[WatchList API DELETE Error]', err);

@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { User, UserProfile } from '../types';
+import { NodePermission, User, UserProfile } from '../types';
+import { normalizeNodeUrl } from '../permissions';
 import { decryptBufferAuto, encryptTextGCM } from './cryptoUtil';
 
 const LEGACY_HEADER = Buffer.from('DWPTUSER:', 'utf-8');
@@ -281,6 +282,7 @@ export function getUserProfiles(): UserProfile[] {
     lastLoginIp: u.lastLoginIp,
     twoFactorEnabled: !!u.twoFactorEnabled,
     allowedIps: u.allowedIps || [],
+    nodePermissions: u.nodePermissions || {},
     isReservedUsername: isReservedUsername(u.username),
   }));
 }
@@ -351,6 +353,7 @@ export function createUser(data: {
     passwordChangedAt: now,
     failedLoginAttempts: 0,
     isLocked: false,
+    nodePermissions: {},
   };
 
   users.push(newUser);
@@ -506,6 +509,13 @@ export function updateUserRole(userId: string, newRole: 'admin' | 'user' | 'moni
   }
 
   user.role = newRole;
+  if (newRole === 'monitor' && user.nodePermissions) {
+    const cleaned: Record<string, NodePermission> = {};
+    for (const [k, v] of Object.entries(user.nodePermissions)) {
+      cleaned[k] = v === 'modify' ? 'view' : v;
+    }
+    user.nodePermissions = cleaned;
+  }
   writeUsersRaw(users);
   return { success: true };
 }
@@ -546,6 +556,62 @@ export function updateUserAllowedIps(userId: string, allowedIps: string[]): { su
   user.allowedIps = allowedIps.map((ip) => ip.trim()).filter(Boolean);
   writeUsersRaw(users);
   return { success: true };
+}
+
+export function updateUserNodePermissions(
+  userId: string,
+  nodePermissions: Record<string, NodePermission>
+): { success: boolean; error?: string; previous?: Record<string, NodePermission> } {
+  const users = ensureDefaultAdmin();
+  const user = users.find((u) => u.id === userId);
+  if (!user) return { success: false, error: '사용자를 찾을 수 없습니다.' };
+
+  if (user.role === 'admin') {
+    return { success: false, error: '관리자 계정은 항상 모든 노드의 전체 권한을 가지므로 개별 제한을 설정할 수 없습니다.' };
+  }
+
+  const normalizedMap: Record<string, NodePermission> = {};
+  for (const [rawUrl, perm] of Object.entries(nodePermissions)) {
+    const cleanUrl = normalizeNodeUrl(rawUrl);
+    if (!cleanUrl) continue;
+    if (!['none', 'view', 'modify'].includes(perm)) {
+      return { success: false, error: `유효하지 않은 노드 권한 값입니다: ${String(perm)}` };
+    }
+    if (user.role === 'monitor' && perm === 'modify') {
+      return {
+        success: false,
+        error: '모니터링(MONITOR) 계정은 변경 권한을 부여할 수 없습니다. 먼저 일반 사용자(USER)로 역할을 전환해 주세요.',
+      };
+    }
+    normalizedMap[cleanUrl] = perm;
+  }
+
+  const previous = user.nodePermissions ? { ...user.nodePermissions } : {};
+  user.nodePermissions = normalizedMap;
+  writeUsersRaw(users);
+  return { success: true, previous };
+}
+
+export function removeNodePermissionsByUrls(urls: string[]): void {
+  const targets = new Set(urls.map((u) => normalizeNodeUrl(u)).filter(Boolean));
+  if (targets.size === 0) return;
+
+  const users = ensureDefaultAdmin();
+  let modified = false;
+
+  for (const user of users) {
+    if (!user.nodePermissions) continue;
+    for (const key of Object.keys(user.nodePermissions)) {
+      if (targets.has(key) || targets.has(normalizeNodeUrl(key))) {
+        delete user.nodePermissions[key];
+        modified = true;
+      }
+    }
+  }
+
+  if (modified) {
+    writeUsersRaw(users);
+  }
 }
 
 export function setUserTwoFactor(

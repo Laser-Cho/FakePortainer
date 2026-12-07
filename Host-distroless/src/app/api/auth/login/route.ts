@@ -319,6 +319,7 @@ export async function POST(request: Request) {
       username: user.username,
       name: user.name,
       role: user.role,
+      nodePermissions: user.nodePermissions || {},
       requirePasswordChange: false,
       twoFactorEnabled: !!user.twoFactorEnabled,
       concurrentSessionTerminated: hadActiveSession,

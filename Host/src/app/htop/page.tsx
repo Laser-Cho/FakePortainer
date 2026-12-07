@@ -286,7 +286,11 @@ export default function HtopPage() {
           {selectedAgentId === 'all' ? (
             <div className="flex flex-col items-center justify-center h-64 bg-slate-900/50 border border-slate-800 rounded-2xl">
               <Server className="w-12 h-12 text-slate-600 mb-4" />
-              <p className="text-slate-400 font-medium">좌측 사이드바에서 관제할 특정 노드를 선택해 주세요.</p>
+              <p className="text-slate-400 font-medium">
+                {agents.length === 0 && currentUserRole !== 'admin'
+                  ? '접근 가능한 에이전트 노드가 없습니다. 관리자에게 노드 접근 권한을 요청해 주세요.'
+                  : '좌측 사이드바에서 관제할 특정 노드를 선택해 주세요.'}
+              </p>
             </div>
           ) : (
             <>

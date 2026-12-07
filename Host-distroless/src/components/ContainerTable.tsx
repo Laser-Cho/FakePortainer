@@ -12,6 +12,7 @@ interface ContainerTableProps {
   onControl: (containerId: string, action: 'start' | 'stop' | 'restart' | 'remove', removeVolumes?: boolean) => void;
   onOpenLogs: (container: ContainerInfo) => void;
   currentUserRole?: string | null;
+  canModifyNode?: (agentUrl?: string) => boolean;
 }
 
 export default function ContainerTable({
@@ -21,6 +22,7 @@ export default function ContainerTable({
   onControl,
   onOpenLogs,
   currentUserRole,
+  canModifyNode,
 }: ContainerTableProps) {
   const hasNodeColumn = containers.some((c) => !!c.agentName);
 
@@ -74,6 +76,9 @@ export default function ContainerTable({
           <tbody className="divide-y divide-slate-800">
             {containers.map((container) => {
               const isRunning = container.state === 'running';
+              const canModify = canModifyNode
+                ? canModifyNode(container.agentUrl)
+                : currentUserRole === 'admin';
 
               return (
                 <tr key={`${container.agentUrl || ''}-${container.id}`} className="hover:bg-slate-800/50 transition">
@@ -188,7 +193,7 @@ export default function ContainerTable({
 
                   <td className="px-6 py-4 text-right">
                     <div className="flex items-center justify-end space-x-1">
-                      {currentUserRole !== 'monitor' && (
+                      {canModify && (
                         <>
                           {isRunning ? (
                             <button
@@ -226,7 +231,7 @@ export default function ContainerTable({
                         <FileText className="w-4 h-4" />
                       </button>
 
-                      {currentUserRole !== 'monitor' && (
+                      {canModify && (
                         <button
                           onClick={() => setActiveModal({ container, action: 'remove' })}
                           title="Remove Container"

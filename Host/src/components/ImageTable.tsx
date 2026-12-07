@@ -10,10 +10,12 @@ interface ImageTableProps {
   isLoading: boolean;
   onPrune: () => void;
   currentUserRole?: string | null;
+  canPrune?: boolean;
 }
 
-export default function ImageTable({ images, isLoading, onPrune, currentUserRole }: ImageTableProps) {
+export default function ImageTable({ images, isLoading, onPrune, currentUserRole, canPrune }: ImageTableProps) {
   const [isPruneModalOpen, setIsPruneModalOpen] = useState(false);
+  const allowPrune = canPrune !== undefined ? canPrune : currentUserRole === 'admin';
 
   const formatBytes = (bytes: number) => {
     if (bytes === 0) return '0 B';
@@ -43,7 +45,7 @@ export default function ImageTable({ images, isLoading, onPrune, currentUserRole
           </span>
         </div>
 
-        {currentUserRole !== 'monitor' && (
+        {allowPrune && (
           <button
             onClick={() => setIsPruneModalOpen(true)}
             className="flex items-center space-x-1.5 text-xs text-rose-300 hover:text-rose-200 bg-rose-950/50 border border-rose-900/80 px-3 py-1.5 rounded-lg hover:bg-rose-900/60 transition"

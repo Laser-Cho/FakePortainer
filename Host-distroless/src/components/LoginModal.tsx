@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { X, Lock, ShieldCheck, UserPlus, AlertCircle, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { NodePermission } from '../lib/types';
 import PasswordChangeModal from './PasswordChangeModal';
 
 interface LoginModalProps {
@@ -11,7 +12,11 @@ interface LoginModalProps {
     username: string,
     name?: string,
     role?: string,
-    extras?: { twoFactorEnabled?: boolean; adminAlertInfo?: any }
+    extras?: {
+      twoFactorEnabled?: boolean;
+      adminAlertInfo?: any;
+      nodePermissions?: Record<string, NodePermission>;
+    }
   ) => void;
 }
 
@@ -86,6 +91,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
         onLoginSuccess(data.username || loginUsername, data.name, data.role, {
           twoFactorEnabled: data.twoFactorEnabled,
           adminAlertInfo: data.adminAlertInfo,
+          nodePermissions: data.nodePermissions,
         });
         onClose();
       } else {
@@ -367,7 +373,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
               <div className="bg-slate-950/80 border border-slate-800/80 p-2.5 rounded-xl text-[11px] text-slate-400 flex items-start space-x-2">
                 <AlertCircle className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />
                 <span>
-                  신규 가입 계정은 보안 원칙에 따라 초기 보기 전용(모니터링) 권한으로 생성되며, 제어(일반)·관리자 권한은 승인 후 관리자가 부여합니다. (1인 1계정·90일 비밀번호 주기·10분 무활동 잠금 적용)
+                  신규 가입 계정은 보안 원칙에 따라 초기 보기 전용(모니터링) 권한으로 생성되며, 관리자가 일반 사용자(USER)로 전환한 뒤 노드별 뷰어·변경 권한을 부여할 수 있습니다. (1인 1계정·90일 비밀번호 주기·10분 무활동 잠금 적용)
                 </span>
               </div>
 

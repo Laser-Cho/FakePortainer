@@ -46,6 +46,7 @@ export async function GET(request: Request) {
         name: user.name,
         email: user.email,
         role: user.role,
+        nodePermissions: user.nodePermissions || {},
         requirePasswordChange,
         twoFactorEnabled: !!user.twoFactorEnabled,
         createdAt: user.createdAt,

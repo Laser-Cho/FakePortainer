@@ -10,6 +10,7 @@ interface VolumeTableProps {
   isLoading: boolean;
   onDeleteVolume?: (volume: VolumeInfo, agent: AgentConfig) => void;
   currentUserRole?: string | null;
+  canModifyNode?: (agentUrl?: string) => boolean;
 }
 
 export default function VolumeTable({
@@ -18,6 +19,7 @@ export default function VolumeTable({
   isLoading,
   onDeleteVolume,
   currentUserRole,
+  canModifyNode,
 }: VolumeTableProps) {
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -31,7 +33,20 @@ export default function VolumeTable({
     );
   });
 
-  const canDelete = !!onDeleteVolume && currentUserRole !== 'monitor';
+  const canModifyVolume = (vol: VolumeInfo, resolvedUrl?: string) => {
+    const targetUrl = vol.agentUrl || resolvedUrl;
+    if (canModifyNode) return canModifyNode(targetUrl);
+    return currentUserRole === 'admin';
+  };
+
+  const hasAnyDeleteable =
+    !!onDeleteVolume &&
+    filteredVolumes.some((v) => {
+      const matched = agents.find(
+        (a) => (v.agentUrl && a.url === v.agentUrl) || (!v.agentUrl && a.name === v.agentName)
+      );
+      return canModifyVolume(v, matched?.url);
+    });
 
   return (
     <div className="space-y-4">
@@ -74,7 +89,7 @@ export default function VolumeTable({
                   <th className="px-6 py-3.5">드라이버 (Driver)</th>
                   <th className="px-6 py-3.5">연결된 컨테이너 (Attached Containers)</th>
                   <th className="px-6 py-3.5">호스트 마운트 지점 (Mountpoint)</th>
-                  {canDelete && <th className="px-6 py-3.5 text-right">제어 (Actions)</th>}
+                  {hasAnyDeleteable && <th className="px-6 py-3.5 text-right">제어 (Actions)</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
@@ -130,15 +145,19 @@ export default function VolumeTable({
                       <td className="px-6 py-4 font-mono text-[11px] text-slate-400 break-all max-w-xs">
                         {vol.mountpoint}
                       </td>
-                      {canDelete && (
+                      {hasAnyDeleteable && (
                         <td className="px-6 py-4 text-right">
-                          <button
-                            onClick={() => onDeleteVolume!(vol, agent)}
-                            className="p-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/50 text-rose-400 hover:text-rose-300 transition"
-                            title="볼륨 삭제"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {canModifyVolume(vol, agent.url) ? (
+                            <button
+                              onClick={() => onDeleteVolume!(vol, agent)}
+                              className="p-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/50 text-rose-400 hover:text-rose-300 transition"
+                              title="볼륨 삭제"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-slate-500">뷰어 전용</span>
+                          )}
                         </td>
                       )}
                     </tr>

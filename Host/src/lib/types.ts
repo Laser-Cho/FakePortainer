@@ -1,3 +1,5 @@
+export type NodePermission = 'none' | 'view' | 'modify';
+
 export interface AgentConfig {
   id: string;
   name: string;
@@ -5,6 +7,7 @@ export interface AgentConfig {
   token?: string;
   hasToken?: boolean;
   isOnline?: boolean;
+  permission?: NodePermission;
 }
 
 export interface ContainerPort {
@@ -124,6 +127,7 @@ export interface User {
   twoFactorEnabled?: boolean;
   twoFactorSecret?: string;
   allowedIps?: string[];
+  nodePermissions?: Record<string, NodePermission>;
 }
 
 export interface UserProfile {
@@ -143,6 +147,7 @@ export interface UserProfile {
   lastLoginIp?: string;
   twoFactorEnabled?: boolean;
   allowedIps?: string[];
+  nodePermissions?: Record<string, NodePermission>;
   isReservedUsername?: boolean;
 }
 

@@ -8,9 +8,13 @@ import {
   isReauthRecentlyVerified,
   verifyPassword,
   updateUserAllowedIps,
+  updateUserNodePermissions,
   setUserTwoFactor,
   markReauthVerified,
 } from '../../../lib/server/userStore';
+import { getWatchListAgents } from '../../../lib/server/agentStore';
+import { normalizeNodeUrl } from '../../../lib/permissions';
+import { NodePermission } from '../../../lib/types';
 import { getSessionUser } from '../../../lib/server/session';
 import { addSystemLog, getClientIp } from '../../../lib/server/systemLogStore';
 
@@ -79,7 +83,7 @@ export async function PATCH(request: Request) {
 
   try {
     const body = await request.json();
-    const { userId, action, role, tempPassword, allowedIps, approvalNote, confirmPassword } = body;
+    const { userId, action, role, tempPassword, allowedIps, nodePermissions, approvalNote, confirmPassword } = body;
 
     if (!isReauthRecentlyVerified(operator)) {
       if (!confirmPassword || !verifyPassword(confirmPassword, operator.passwordHash, operator.salt)) {
@@ -182,6 +186,59 @@ export async function PATCH(request: Request) {
       });
 
       return NextResponse.json({ success: true, message: '2단계 인증이 초기화되었습니다.' });
+    }
+
+    if (action === 'update_node_permissions') {
+      if (!nodePermissions || typeof nodePermissions !== 'object' || Array.isArray(nodePermissions)) {
+        return NextResponse.json({ error: '유효한 nodePermissions 객체가 필요합니다.' }, { status: 400 });
+      }
+      if (targetUser.role === 'admin') {
+        return NextResponse.json(
+          { error: '관리자 계정은 항상 모든 노드의 전체 권한을 가지므로 개별 제한을 설정할 수 없습니다.' },
+          { status: 400 }
+        );
+      }
+
+      const registeredAgents = getWatchListAgents();
+      const registeredMap = new Map(registeredAgents.map((ag) => [normalizeNodeUrl(ag.url), ag.name]));
+
+      const sanitized: Record<string, NodePermission> = {};
+      for (const [rawKey, rawVal] of Object.entries(nodePermissions as Record<string, unknown>)) {
+        const cleanUrl = normalizeNodeUrl(rawKey);
+        if (!cleanUrl || !registeredMap.has(cleanUrl)) continue;
+        if (rawVal !== 'none' && rawVal !== 'view' && rawVal !== 'modify') {
+          return NextResponse.json({ error: `유효하지 않은 노드 권한 값입니다: ${String(rawVal)}` }, { status: 400 });
+        }
+        sanitized[cleanUrl] = rawVal;
+      }
+
+      const res = updateUserNodePermissions(userId, sanitized);
+      if (!res.success) {
+        return NextResponse.json({ error: res.error }, { status: 400 });
+      }
+
+      const summaryParts = registeredAgents.map((ag) => {
+        const normUrl = normalizeNodeUrl(ag.url);
+        const eff = sanitized[normUrl] || 'view';
+        return `${ag.name}:${eff}`;
+      });
+      const noteStr = approvalNote ? ` [변경사유: ${String(approvalNote).trim()}]` : '';
+
+      addSystemLog({
+        clientIp,
+        user: operator.username,
+        userRealName: operator.name,
+        category: 'ROLE_CHANGE',
+        level: 'WARN',
+        action: 'USER_NODE_PERMISSIONS_UPDATED',
+        detail: `관리자 '${operator.username}'가 '${targetUser.username}'(${targetUser.name}, ${targetUser.role})의 노드별 권한을 [${summaryParts.join(', ')}]로 설정했습니다.${noteStr} (IP: ${clientIp})`,
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: '노드별 권한 설정이 저장되었습니다.',
+        nodePermissions: sanitized,
+      });
     }
 
     return NextResponse.json({ error: '지원되지 않는 작업입니다.' }, { status: 400 });

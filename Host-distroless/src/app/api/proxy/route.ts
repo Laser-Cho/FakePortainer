@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getSessionUser } from '../../../lib/server/session';
 import { addSystemLog, getClientIp } from '../../../lib/server/systemLogStore';
 import { getWatchListAgents } from '../../../lib/server/agentStore';
+import { getEffectiveNodePermission } from '../../../lib/permissions';
 
 const ALLOWED_ENDPOINT_PATTERNS = [
   /^\/health$/,
@@ -46,19 +47,6 @@ export async function POST(request: Request) {
     const { agentUrl, endpoint, method = 'GET', payload } = body;
     const upperMethod = String(method || 'GET').toUpperCase();
 
-    if (user.role === 'monitor' && upperMethod !== 'GET') {
-      addSystemLog({
-        clientIp,
-        user: user.username,
-        userRealName: user.name,
-        category: 'ACCESS_DENIED',
-        level: 'WARN',
-        action: 'PROXY_METHOD_DENIED',
-        detail: `모니터링 권한 사용자가 [${upperMethod}] ${endpoint} API 호출을 시도하여 차단되었습니다. (IP: ${clientIp})`,
-      });
-      return NextResponse.json({ error: 'Permission denied: Monitor role cannot perform this action.' }, { status: 403 });
-    }
-
     if (!agentUrl || !endpoint) {
       return NextResponse.json({ error: 'agentUrl and endpoint are required' }, { status: 400 });
     }
@@ -93,6 +81,35 @@ export async function POST(request: Request) {
         detail: `허용되지 않은 에이전트 엔드포인트('${cleanEndpoint}') 호출 차단 (IP: ${clientIp})`,
       });
       return NextResponse.json({ error: 'Forbidden endpoint' }, { status: 403 });
+    }
+
+    const nodePerm = getEffectiveNodePermission(user.role, user.nodePermissions, matchedAgent.url);
+    if (nodePerm === 'none') {
+      addSystemLog({
+        clientIp,
+        user: user.username,
+        userRealName: user.name,
+        category: 'ACCESS_DENIED',
+        level: 'WARN',
+        action: 'NODE_ACCESS_DENIED',
+        detail: `사용자 '${user.username}' (${user.role})의 미허용 노드 '${matchedAgent.name}' (${matchedAgent.url}) [${upperMethod}] ${cleanEndpoint} 접근 차단 (IP: ${clientIp})`,
+      });
+      return NextResponse.json({ error: '이 노드에 대한 접근 권한이 없습니다.' }, { status: 403 });
+    }
+    if (upperMethod !== 'GET' && nodePerm !== 'modify') {
+      addSystemLog({
+        clientIp,
+        user: user.username,
+        userRealName: user.name,
+        category: 'ACCESS_DENIED',
+        level: 'WARN',
+        action: 'NODE_MODIFY_DENIED',
+        detail: `사용자 '${user.username}' (${user.role}, 노드권한: ${nodePerm})의 노드 '${matchedAgent.name}' [${upperMethod}] ${cleanEndpoint} 변경 요청 차단 (IP: ${clientIp})`,
+      });
+      return NextResponse.json(
+        { error: '이 노드에 대한 변경(제어) 권한이 없습니다. (현재 권한: 뷰어)' },
+        { status: 403 }
+      );
     }
 
     const targetUrl = `${cleanBaseUrl}${cleanEndpoint}`;

@@ -6,6 +6,7 @@ import {
   readHistoryLogs,
   verifyHistoryLogsIntegrity,
 } from '../../../lib/server/historyStore';
+import { canModifyNode, canViewNode } from '../../../lib/permissions';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,6 +34,10 @@ export async function GET(request: Request) {
   const format = searchParams.get('format');
 
   let logs = readHistoryLogs();
+
+  if (user.role !== 'admin') {
+    logs = logs.filter((l) => !l.agentUrl || canViewNode(user.role, user.nodePermissions, l.agentUrl));
+  }
 
   if (agentName) {
     logs = logs.filter((l) => l.agentName.toLowerCase().includes(agentName.toLowerCase()));
@@ -98,12 +103,14 @@ export async function POST(request: Request) {
     if (!session || !sessionUser) {
       return NextResponse.json({ error: '인증이 필요합니다.' }, { status: 401 });
     }
-    if (sessionUser.role === 'monitor') {
-      return NextResponse.json({ error: 'Permission denied' }, { status: 403 });
-    }
-
     const body = await request.json();
     const { agentName, agentUrl, containerId, containerName, actionType, detail } = body;
+
+    if (sessionUser.role !== 'admin') {
+      if (!agentUrl || !canModifyNode(sessionUser.role, sessionUser.nodePermissions, String(agentUrl))) {
+        return NextResponse.json({ error: 'Permission denied' }, { status: 403 });
+      }
+    }
 
     if (!actionType || !detail) {
       return NextResponse.json({ error: 'actionType and detail are required' }, { status: 400 });

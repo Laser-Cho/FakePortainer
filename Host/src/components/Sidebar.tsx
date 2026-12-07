@@ -104,7 +104,7 @@ export default function Sidebar({
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
               Agent Nodes ({onlineCount}/{agents.length})
             </p>
-            {currentUserRole !== 'monitor' && (
+            {currentUserRole === 'admin' && (
               <button
                 onClick={onOpenAddAgent}
                 className="text-slate-400 hover:text-blue-400 p-1 rounded hover:bg-slate-800 transition"
@@ -117,7 +117,9 @@ export default function Sidebar({
 
           <div className="space-y-1">
             {agents.length === 0 ? (
-              <p className="text-xs text-slate-500 italic px-2 py-2">No nodes registered</p>
+              <p className="text-xs text-slate-500 italic px-2 py-2">
+                {currentUserRole === 'admin' ? 'No nodes registered' : '접근 가능한 노드 없음'}
+              </p>
             ) : (
               agents.map((ag) => {
                 const isSelected = !isHistoryActive && selectedAgentId === ag.id;
@@ -141,8 +143,21 @@ export default function Sidebar({
                           <span className="block w-2 h-2 rounded-full bg-rose-500" title="Offline" />
                         )}
                       </span>
-                      <div className="flex flex-col truncate">
-                        <span className="truncate text-slate-200 font-medium">{ag.name}</span>
+                      <div className="flex flex-col truncate min-w-0">
+                        <div className="flex items-center space-x-1.5 min-w-0">
+                          <span className="truncate text-slate-200 font-medium">{ag.name}</span>
+                          {currentUserRole !== 'admin' && ag.permission && (
+                            <span
+                              className={`text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0 border ${
+                                ag.permission === 'modify'
+                                  ? 'bg-amber-950/80 text-amber-300 border-amber-800/70'
+                                  : 'bg-slate-800 text-emerald-300 border-slate-700'
+                              }`}
+                            >
+                              {ag.permission === 'modify' ? '변경' : '뷰어'}
+                            </span>
+                          )}
+                        </div>
                         <span className="text-[10px] font-mono text-slate-400 truncate">{ag.url}</span>
                       </div>
                     </button>
@@ -167,7 +182,7 @@ export default function Sidebar({
         </div>
       </div>
 
-      {currentUserRole !== 'monitor' && (
+      {currentUserRole === 'admin' && (
         <div className="p-4 border-t border-slate-800">
           <button
             onClick={onOpenAddAgent}

@@ -69,20 +69,20 @@ flowchart LR
 
 ## 🛡️ 3. 보안 아키텍처 및 권한 체계
 
-### 1) 3단계 RBAC (역할 기반 접근 제어)
+### 1) 3단계 RBAC + 노드별 세부 권한 제어 (Per-Node RBAC)
 
 | 기능 / 권한 | `admin` (관리자) | `user` (일반 사용자) | `monitor` (모니터링) |
 | :--- | :---: | :---: | :---: |
-| 컨테이너 · 이미지 · 볼륨 · htop · 작업 내역 조회 | ✅ | ✅ | ✅ |
-| 실시간 컨테이너 로그 · 서버 Docker 로그 열람 | ✅ | ✅ | ✅ |
-| 컨테이너 시작/정지/재시작/삭제 · 이미지 Prune · 볼륨 삭제 | ✅ | ✅ | ❌ |
-| 에이전트 노드 등록 (`Add Agent`) | ✅ | ✅ | ❌ |
-| 에이전트 노드 삭제 (`Remove Agent`) | ✅ | ❌ | ❌ |
+| 컨테이너 · 이미지 · 볼륨 · htop · 작업 내역 조회 | ✅ (전체 노드) | 🔘 노드별 설정 (`뷰어`/`변경`, `접근 불가` 시 숨김) | 🔘 노드별 설정 (`뷰어` 기본, `접근 불가` 시 숨김) |
+| 실시간 컨테이너 로그 · 서버 Docker 로그 열람 | ✅ (전체 노드) | 🔘 허용된 노드(`뷰어`/`변경`) | 🔘 허용된 노드(`뷰어`) |
+| 컨테이너 시작/정지/재시작/삭제 · 이미지 Prune · 볼륨 삭제 | ✅ (전체 노드) | 🔘 `변경(modify)` 지정 노드만 | ❌ (변경 권한 부여 불가) |
+| 에이전트 노드 등록 (`Add Agent`) · 삭제 (`Remove Agent`) | ✅ | ❌ | ❌ |
 | 시스템 보안 로그 열람 · 무결성 검증 · 정기점검 리포트 | ✅ | ❌ | ❌ |
 | 암호화 전체 백업 다운로드 (`.dwbackup`) | ✅ (재인증 필요) | ❌ | ❌ |
-| 사용자 계정 CRUD (권한 변경·잠금 해제·IP 제한·2FA 초기화·삭제) | ✅ (재인증 필요) | ❌ | ❌ |
+| 사용자 계정 CRUD · 역할 승격 · 노드별 권한(`접근 불가`/`뷰어`/`변경`) 설정 | ✅ (재인증 필요) | ❌ | ❌ |
 
-> 공개 회원가입(`/api/auth/register`) 시 모든 신규 계정은 최소 권한 원칙에 따라 읽기 전용 `monitor` 역할로 생성되며, `user` 또는 `admin` 권한 승격은 기존 관리자의 승인 사유 기록을 통해서만 수행됩니다.
+> - **신규 회원가입 정책**: 공개 회원가입(`/api/auth/register`) 시 모든 신규 계정은 최소 권한 원칙에 따라 읽기 전용 `monitor` 역할로 생성됩니다.
+> - **관리자 승격 및 노드별 권한**: 일반 사용자(`user`)로의 역할 전환과 등록 노드별 `접근 불가(none)` · `뷰어(view)` · `변경(modify)` 권한 지정은 관리자만 `/history` → **사용자 계정 관리** 탭에서 수행할 수 있습니다. `user`로 승격된 직후나 새 노드 추가 시 기본 권한은 `뷰어(view)`로 동작하며, 관리자가 명시적으로 `변경(modify)`을 지정한 노드에서만 제어 작업이 허용됩니다.
 
 ### 2) 계정 · 인증 · 세션 통제
 - **1인 1계정 & 예약 기본 계정명 차단**: 아이디·이메일 중복 가입을 차단하며 `admin`, `root`, `administrator`, `system`, `guest` 등 예약 기본 계정명의 신규 가입을 금지합니다. 초기 관리자 기본 계정은 `dw_sec_mgr`입니다(`ADMIN_USER` 환경변수로 변경 가능).
@@ -200,9 +200,9 @@ docker build -t lasercho/dockwatch-agent-distroless:latest ./Agent-distroless
 | **인증/세션** | `POST /api/auth/login`<br>`POST /api/auth/logout`<br>`POST /api/auth/register`<br>`GET /api/auth/me` | 로그인(OTP/90일 만료/동시세션 제어 포함), 로그아웃, 회원가입, 세션/유휴시간 확인 |
 | **비밀번호/보안** | `POST /api/auth/change-password`<br>`POST /api/auth/verify-password`<br>`GET/POST /api/auth/2fa`<br>`POST /api/auth/activity` | 비밀번호 변경(IP·2FA·5회 잠금 적용), Step-up 재확인, TOTP 2FA 설정, 활동 갱신 |
 | **프록시/WS** | `POST /api/proxy`<br>`POST /api/ws-token` | 등록 Agent 중계 프록시, 컨테이너별 5분 단기 WebSocket JWT 발급 |
-| **노드/클러스터** | `GET/POST/DELETE /api/agents`<br>`GET /api/cluster/containers` | 에이전트 노드 목록 관리(삭제는 `admin` 전용), 전 서버 컨테이너 상태 통합 API |
+| **노드/클러스터** | `GET/POST/DELETE /api/agents`<br>`GET /api/cluster/containers` | 에이전트 노드 목록 관리(등록·삭제는 `admin` 전용, 조회는 노드별 권한 반영), 전 서버 컨테이너 상태 통합 API |
 | **감사/백업** | `GET/POST /api/history`<br>`GET/POST /api/system-logs`<br>`POST /api/system-logs/review`<br>`GET /api/backup` | 작업 이력 조회/CSV/무결성 검증, 보안 로그 조회/검증, 정기점검 리포트, `.dwbackup` 다운로드 |
-| **사용자/설정** | `GET/PATCH/DELETE /api/users`<br>`GET /api/config` | 관리자 전용 계정 관리(역할·잠금해제·허용IP·2FA초기화·삭제), 타이틀/유휴시간 설정 조회 |
+| **사용자/설정** | `GET/PATCH/DELETE /api/users`<br>`GET /api/config` | 관리자 전용 계정 관리(역할·노드별 권한·잠금해제·허용IP·2FA초기화·삭제), 타이틀/유휴시간 설정 조회 |
 
 ### Agent Node API (`:9000`)
 

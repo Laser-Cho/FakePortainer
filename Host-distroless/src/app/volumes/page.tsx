@@ -9,7 +9,8 @@ import VolumeTable from '../../components/VolumeTable';
 import PasswordChangeModal from '../../components/PasswordChangeModal';
 import TwoFactorModal from '../../components/TwoFactorModal';
 import IdleTimeoutGuard from '../../components/IdleTimeoutGuard';
-import { AgentConfig, VolumeInfo } from '../../lib/types';
+import { AgentConfig, NodePermission, VolumeInfo } from '../../lib/types';
+import { canModifyNode, normalizeNodeUrl } from '../../lib/permissions';
 import { checkAgentHealth, fetchVolumes, deleteVolume } from '../../lib/api';
 import { HardDrive, RefreshCw, ShieldAlert, Lock } from 'lucide-react';
 
@@ -29,6 +30,7 @@ export default function VolumesPage() {
   const [currentUser, setCurrentUser] = useState<string | null>(null);
   const [currentUserRealName, setCurrentUserRealName] = useState<string | null>(null);
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
+  const [currentUserNodePermissions, setCurrentUserNodePermissions] = useState<Record<string, NodePermission>>({});
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
   const [hasCheckedHealth, setHasCheckedHealth] = useState(false);
   const agentsRef = useRef<AgentConfig[]>([]);
@@ -94,6 +96,7 @@ export default function VolumesPage() {
             setCurrentUser(data.user.username);
             setCurrentUserRealName(data.user.name);
             setCurrentUserRole(data.user.role);
+            setCurrentUserNodePermissions(data.user.nodePermissions || {});
             setTwoFactorEnabled(!!data.user.twoFactorEnabled);
           }
         }
@@ -142,6 +145,18 @@ export default function VolumesPage() {
       console.error('Failed to record history', e);
     }
   };
+
+  const canModifyAgent = useCallback(
+    (agentUrl?: string) => {
+      if (currentUserRole === 'admin') return true;
+      if (!agentUrl) return false;
+      const norm = normalizeNodeUrl(agentUrl);
+      const matched = agents.find((a) => normalizeNodeUrl(a.url) === norm);
+      if (matched?.permission) return matched.permission === 'modify';
+      return canModifyNode(currentUserRole, currentUserNodePermissions, agentUrl);
+    },
+    [currentUserRole, currentUserNodePermissions, agents]
+  );
 
   const onlineAgentKey = agents
     .filter((a) => a.isOnline)
@@ -361,6 +376,7 @@ export default function VolumesPage() {
             isLoading={isLoading}
             onDeleteVolume={(volume, agent) => setDeleteTarget({ volume, agent })}
             currentUserRole={currentUserRole}
+            canModifyNode={canModifyAgent}
           />
         </main>
       </div>

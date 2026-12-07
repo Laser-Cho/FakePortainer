@@ -14,7 +14,8 @@ import PasswordChangeModal from '../components/PasswordChangeModal';
 import ServerLogModal from '../components/ServerLogModal';
 import IdleTimeoutGuard from '../components/IdleTimeoutGuard';
 import TwoFactorModal from '../components/TwoFactorModal';
-import { AgentConfig, ContainerInfo, ImageInfo, VolumeInfo } from '../lib/types';
+import { AgentConfig, ContainerInfo, ImageInfo, NodePermission, VolumeInfo } from '../lib/types';
+import { canModifyNode, normalizeNodeUrl } from '../lib/permissions';
 import {
   fetchContainers,
   controlContainer,
@@ -46,6 +47,7 @@ export default function Home() {
   const [currentUser, setCurrentUser] = useState<string | null>(null);
   const [currentUserRealName, setCurrentUserRealName] = useState<string | null>(null);
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
+  const [currentUserNodePermissions, setCurrentUserNodePermissions] = useState<Record<string, NodePermission>>({});
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
   const [isPasswordChangeOpen, setIsPasswordChangeOpen] = useState(false);
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
@@ -146,6 +148,7 @@ export default function Home() {
               setCurrentUser(data.user.username);
               setCurrentUserRealName(data.user.name);
               setCurrentUserRole(data.user.role);
+              setCurrentUserNodePermissions(data.user.nodePermissions || {});
               setTwoFactorEnabled(!!data.user.twoFactorEnabled);
             }
           }
@@ -201,12 +204,17 @@ export default function Home() {
     username: string,
     name?: string,
     role?: string,
-    extras?: { twoFactorEnabled?: boolean; adminAlertInfo?: any }
+    extras?: {
+      twoFactorEnabled?: boolean;
+      adminAlertInfo?: any;
+      nodePermissions?: Record<string, NodePermission>;
+    }
   ) => {
     setAuthToken('authenticated');
     setCurrentUser(username);
     if (name) setCurrentUserRealName(name);
     if (role) setCurrentUserRole(role);
+    setCurrentUserNodePermissions(extras?.nodePermissions || {});
     setTwoFactorEnabled(!!extras?.twoFactorEnabled);
     if (extras?.adminAlertInfo) {
       setAdminAlertBanner(extras.adminAlertInfo);
@@ -223,6 +231,7 @@ export default function Home() {
     setCurrentUser(null);
     setCurrentUserRealName(null);
     setCurrentUserRole(null);
+    setCurrentUserNodePermissions({});
     setTwoFactorEnabled(false);
     setAdminAlertBanner(null);
   };
@@ -232,6 +241,7 @@ export default function Home() {
     setCurrentUser(null);
     setCurrentUserRealName(null);
     setCurrentUserRole(null);
+    setCurrentUserNodePermissions({});
     setTwoFactorEnabled(false);
     setAdminAlertBanner(null);
     setGateNotice(
@@ -240,6 +250,18 @@ export default function Home() {
         : '보안 정책에 따라 10분 이상 미활동으로 자동 로그아웃되었습니다. 다시 로그인해 주세요.'
     );
   }, []);
+
+  const canModifyAgent = useCallback(
+    (agentUrl?: string) => {
+      if (currentUserRole === 'admin') return true;
+      if (!agentUrl) return false;
+      const norm = normalizeNodeUrl(agentUrl);
+      const matched = agents.find((a) => normalizeNodeUrl(a.url) === norm);
+      if (matched?.permission) return matched.permission === 'modify';
+      return canModifyNode(currentUserRole, currentUserNodePermissions, agentUrl);
+    },
+    [currentUserRole, currentUserNodePermissions, agents]
+  );
 
   const selectedAgent = agents.find((a) => a.id === selectedAgentId) || agents[0];
 
@@ -398,9 +420,9 @@ export default function Home() {
 
   const handlePruneImages = async () => {
     if (selectedAgentId === 'all') {
-      const targetAgents = agents.filter((a) => a.isOnline);
+      const targetAgents = agents.filter((a) => a.isOnline && canModifyAgent(a.url));
       if (targetAgents.length === 0) {
-        alert('온라인 상태인 에이전트 노드가 없습니다.');
+        alert('변경 권한이 있는 온라인 에이전트 노드가 없습니다.');
         return;
       }
       try {
@@ -654,6 +676,7 @@ export default function Home() {
                     handleLoginSuccess(data.username || username, data.name, data.role, {
                       twoFactorEnabled: data.twoFactorEnabled,
                       adminAlertInfo: data.adminAlertInfo,
+                      nodePermissions: data.nodePermissions,
                     });
                   } else {
                     if (errorEl) errorEl.innerText = data.error || '아이디 또는 비밀번호가 올바르지 않습니다.';
@@ -834,7 +857,7 @@ export default function Home() {
               </div>
 
               <div className="bg-slate-950/80 border border-slate-800/80 px-3 py-2 rounded-xl text-[11px] text-slate-400">
-                신규 가입 계정은 <span className="text-emerald-300 font-semibold">보기 전용(MONITOR)</span> 권한으로 생성되며, 제어 권한이 필요한 경우 관리자의 승격이 필요합니다.
+                신규 가입 계정은 <span className="text-emerald-300 font-semibold">보기 전용(MONITOR)</span>으로 가입되며, 관리자가 일반 사용자(USER) 전환 후 노드별 뷰어·변경 권한을 부여할 수 있습니다.
               </div>
 
               <button
@@ -1061,6 +1084,7 @@ export default function Home() {
               onControl={handleControlContainer}
               onOpenLogs={setSelectedLogContainer}
               currentUserRole={currentUserRole}
+              canModifyNode={canModifyAgent}
             />
           )}
 
@@ -1070,6 +1094,11 @@ export default function Home() {
               isLoading={isLoading}
               onPrune={handlePruneImages}
               currentUserRole={currentUserRole}
+              canPrune={
+                selectedAgentId === 'all'
+                  ? agents.some((a) => a.isOnline && canModifyAgent(a.url))
+                  : !!selectedAgent && canModifyAgent(selectedAgent.url)
+              }
             />
           )}
 
@@ -1080,6 +1109,7 @@ export default function Home() {
               isLoading={isLoading}
               onDeleteVolume={(vol, ag) => setDeleteVolumeTarget({ volume: vol, agent: ag })}
               currentUserRole={currentUserRole}
+              canModifyNode={canModifyAgent}
             />
           )}
 
@@ -1087,7 +1117,7 @@ export default function Home() {
             <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-lg">
               <div className="p-4 border-b border-slate-800 bg-slate-950/40 flex items-center justify-between font-semibold text-slate-200">
                 <span>Registered Agent Engine Nodes</span>
-                {currentUserRole !== 'monitor' && (
+                {currentUserRole === 'admin' && (
                   <button
                     onClick={() => setIsAddAgentOpen(true)}
                     className="text-xs bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 rounded-lg flex items-center space-x-1"
@@ -1101,9 +1131,15 @@ export default function Home() {
                 {agents.length === 0 ? (
                   <div className="p-8 text-center text-slate-400 text-sm">
                     <Server className="w-10 h-10 mx-auto mb-3 text-slate-600 opacity-60" />
-                    <p className="font-semibold text-slate-300">No Agent Nodes registered yet</p>
+                    <p className="font-semibold text-slate-300">
+                      {currentUserRole === 'admin'
+                        ? 'No Agent Nodes registered yet'
+                        : '접근 가능한 에이전트 노드가 없습니다'}
+                    </p>
                     <p className="text-xs text-slate-500 mt-1">
-                      Click &apos;Add New Agent&apos; above or in the navigation bar to register your Docker agent.
+                      {currentUserRole === 'admin'
+                        ? "Click 'Add New Agent' above or in the navigation bar to register your Docker agent."
+                        : '관리자에게 노드별 뷰어 또는 변경 권한을 요청해 주세요.'}
                     </p>
                   </div>
                 ) : (
@@ -1119,6 +1155,19 @@ export default function Home() {
                           ) : (
                             <span className="text-[10px] bg-rose-950 text-rose-300 border border-rose-800 px-2 py-0.5 rounded">
                               Offline
+                            </span>
+                          )}
+                          {currentUserRole === 'admin' ? (
+                            <span className="text-[10px] bg-amber-950/70 text-amber-300 border border-amber-800/70 px-2 py-0.5 rounded">
+                              관리자
+                            </span>
+                          ) : canModifyAgent(ag.url) ? (
+                            <span className="text-[10px] bg-amber-950/70 text-amber-300 border border-amber-800/70 px-2 py-0.5 rounded">
+                              변경 가능
+                            </span>
+                          ) : (
+                            <span className="text-[10px] bg-slate-800 text-emerald-300 border border-slate-700 px-2 py-0.5 rounded">
+                              뷰어 전용
                             </span>
                           )}
                         </h4>

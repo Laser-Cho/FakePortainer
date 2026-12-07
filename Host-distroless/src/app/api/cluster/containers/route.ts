@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { getWatchListAgents } from '../../../../lib/server/agentStore';
 import { addSystemLog, getClientIp } from '../../../../lib/server/systemLogStore';
 import { getSessionUser } from '../../../../lib/server/session';
+import { canViewNode } from '../../../../lib/permissions';
 import { ClusterStatusResponse, ClusterNodeSummary, ContainerInfo } from '../../../../lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -36,7 +37,11 @@ export async function GET(request: Request) {
   }
 
   try {
-    const agents = getWatchListAgents();
+    const rawAgents = getWatchListAgents();
+    const agents =
+      validApiKey || !user
+        ? rawAgents
+        : rawAgents.filter((a) => canViewNode(user.role, user.nodePermissions, a.url));
 
     const results = await Promise.allSettled(
       agents.map(async (agent) => {
