@@ -57,8 +57,9 @@ flowchart LR
 - **컨테이너 실시간 로그 스트리밍**: WebSocket(`WS /api/containers/:id/logs`)을 통해 stdout/stderr 로그를 실시간 터미널 모달로 스트리밍합니다. Docker 멀티플렉스 프레임 헤더를 정확히 파싱하며 `Auto Scroll`/`Pause` 및 로그 지우기를 지원합니다.
 - **서버 Docker 엔진 로그**: 각 노드의 Docker 시스템 정보(버전, OS, CPU 코어, 컨테이너/이미지 현황)와 최근 24시간 Docker 데몬 이벤트를 모달로 조회합니다.
 
-### 4) 호스트 머신 실시간 상황 조회 (`/htop`)
-- Agent 컨테이너에 `pid: "host"` 설정을 적용해 컨테이너 내부가 아닌 **실제 호스트 머신**의 CPU 전체 사용률, 메모리 사용량, 실행 중인 프로세스 목록(PID, User, Command, CPU%, MEM%, State)을 실시간 조회합니다.
+### 4) 호스트 머신 실시간 상황 조회 (`Server Status (htop)` 탭)
+- 좌측 `Agent Nodes`에서 노드를 선택한 뒤 메인 대시보드 중간 탭 바(`Containers` / `Images` / `Volumes` / `Server Status (htop)` / `Agent Nodes`)에서 바로 호스트 상태를 조회합니다(`/htop` 경로 직접 접속도 동일 지원).
+- Agent 컨테이너에 `pid: "host"` 설정을 적용해 컨테이너 내부가 아닌 **실제 호스트 머신**의 CPU 전체 사용률, 메모리 사용량, 실행 중인 프로세스 목록(PID, User, Command, CPU%, MEM%, State)을 5초 주기로 실시간 조회합니다.
 - 기본 **CPU 점유율 순** 정렬 및 **메모리 점유율 순** 전환 정렬(오름/내림차순 토글)을 지원합니다.
 
 ### 5) 전 서버 컨테이너 상태 통합 API (`GET /api/cluster/containers`)

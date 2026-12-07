@@ -12,6 +12,7 @@ import AgentModal from '../components/AgentModal';
 import LoginModal from '../components/LoginModal';
 import PasswordChangeModal from '../components/PasswordChangeModal';
 import ServerLogModal from '../components/ServerLogModal';
+import HtopPanel from '../components/HtopPanel';
 import IdleTimeoutGuard from '../components/IdleTimeoutGuard';
 import TwoFactorModal from '../components/TwoFactorModal';
 import { AgentConfig, ContainerInfo, ImageInfo, NodePermission, VolumeInfo } from '../lib/types';
@@ -25,13 +26,14 @@ import {
   deleteVolume,
   checkAgentHealth,
 } from '../lib/api';
-import { Server, Box, Layers, PlayCircle, StopCircle, RefreshCw, ShieldAlert, Trash2, PlusCircle, HardDrive, BellRing, X } from 'lucide-react';
+import { Server, Box, Layers, PlayCircle, StopCircle, RefreshCw, ShieldAlert, Trash2, PlusCircle, HardDrive, BellRing, X, Activity } from 'lucide-react';
 
 export default function Home() {
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState<string>('');
 
-  const [activeTab, setActiveTab] = useState<'containers' | 'images' | 'volumes' | 'agents'>('containers');
+  const [activeTab, setActiveTab] = useState<'containers' | 'images' | 'volumes' | 'htop' | 'agents'>('containers');
+  const [htopRefreshKey, setHtopRefreshKey] = useState(0);
 
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
   const [images, setImages] = useState<ImageInfo[]>([]);
@@ -1054,10 +1056,22 @@ export default function Home() {
               </button>
 
               <button
+                onClick={() => setActiveTab('htop')}
+                className={`flex items-center space-x-2 px-4 py-2 text-xs font-semibold rounded-lg transition ${
+                  activeTab === 'htop'
+                    ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                }`}
+              >
+                <Activity className="w-4 h-4 text-emerald-400" />
+                <span>Server Status (htop)</span>
+              </button>
+
+              <button
                 onClick={() => setActiveTab('agents')}
                 className={`flex items-center space-x-2 px-4 py-2 text-xs font-semibold rounded-lg transition ${
                   activeTab === 'agents'
-                    ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
+                    ? 'bg-cyan-600/20 text-cyan-300 border border-cyan-500/40'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
                 }`}
               >
@@ -1067,11 +1081,17 @@ export default function Home() {
             </div>
 
             <button
-              onClick={loadAgentData}
-              disabled={isLoading}
+              onClick={() => {
+                if (activeTab === 'htop') {
+                  setHtopRefreshKey((k) => k + 1);
+                } else {
+                  loadAgentData();
+                }
+              }}
+              disabled={activeTab !== 'htop' && isLoading}
               className="flex items-center space-x-1.5 text-xs text-slate-300 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg hover:bg-slate-800 transition"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${activeTab !== 'htop' && isLoading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </button>
           </div>
@@ -1110,6 +1130,16 @@ export default function Home() {
               onDeleteVolume={(vol, ag) => setDeleteVolumeTarget({ volume: vol, agent: ag })}
               currentUserRole={currentUserRole}
               canModifyNode={canModifyAgent}
+            />
+          )}
+
+          {activeTab === 'htop' && (
+            <HtopPanel
+              agent={selectedAgentId === 'all' ? null : selectedAgent || null}
+              agents={agents}
+              onSelectAgent={setSelectedAgentId}
+              currentUserRole={currentUserRole}
+              refreshTrigger={htopRefreshKey}
             />
           )}
 
