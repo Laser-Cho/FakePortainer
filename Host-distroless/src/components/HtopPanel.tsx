@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { AgentConfig } from '../lib/types';
+import ColumnFilterHeader, { ActiveFilterBar, buildFilterOptions } from './ColumnFilterHeader';
 import { Activity, AlertCircle, AlertTriangle, HardDrive, RefreshCw, Server } from 'lucide-react';
 
 interface ProcessInfo {
@@ -44,8 +45,15 @@ export default function HtopPanel({
   const [errorMsg, setErrorMsg] = useState('');
   const [sortBy, setSortBy] = useState<'cpu' | 'mem'>('cpu');
   const [sortDesc, setSortDesc] = useState(true);
+  const [userFilter, setUserFilter] = useState<string[]>([]);
+  const [stateFilter, setStateFilter] = useState<string[]>([]);
 
   const agentUrl = agent?.url || '';
+
+  useEffect(() => {
+    setUserFilter([]);
+    setStateFilter([]);
+  }, [agentUrl]);
 
   useEffect(() => {
     if (!agentUrl) {
@@ -126,14 +134,28 @@ export default function HtopPanel({
     }
   };
 
+  const userOptions = useMemo(
+    () => buildFilterOptions((sysData?.processes || []).map((p) => p.user || 'unknown')),
+    [sysData]
+  );
+  const stateOptions = useMemo(
+    () => buildFilterOptions((sysData?.processes || []).map((p) => p.state || 'UNK')),
+    [sysData]
+  );
+
   const sortedProcesses = useMemo(() => {
     if (!sysData || !sysData.processes) return [];
-    return [...sysData.processes].sort((a, b) => {
+    const filtered = sysData.processes.filter((p) => {
+      if (userFilter.length > 0 && !userFilter.includes(p.user || 'unknown')) return false;
+      if (stateFilter.length > 0 && !stateFilter.includes(p.state || 'UNK')) return false;
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
       const valA = a[sortBy] || 0;
       const valB = b[sortBy] || 0;
       return sortDesc ? valB - valA : valA - valB;
     });
-  }, [sysData, sortBy, sortDesc]);
+  }, [sysData, sortBy, sortDesc, userFilter, stateFilter]);
 
   if (!agent) {
     return (
@@ -298,16 +320,42 @@ export default function HtopPanel({
           </div>
 
           <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
+            <ActiveFilterBar
+              filteredCount={sortedProcesses.length}
+              totalCount={sysData.processes?.length || 0}
+              onClearAll={() => {
+                setUserFilter([]);
+                setStateFilter([]);
+              }}
+              items={[
+                { key: 'user', label: 'User', selected: userFilter, onClear: () => setUserFilter([]) },
+                { key: 'state', label: 'State', selected: stateFilter, onClear: () => setStateFilter([]) },
+              ]}
+            />
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-950 text-slate-400 border-b border-slate-800 text-[11px] uppercase tracking-wider">
                     <th className="px-4 py-3 font-semibold">PID</th>
-                    <th className="px-4 py-3 font-semibold">User</th>
+                    <th className="px-4 py-3 font-semibold">
+                      <ColumnFilterHeader
+                        label="User"
+                        options={userOptions}
+                        selected={userFilter}
+                        onChange={setUserFilter}
+                      />
+                    </th>
                     <th className="px-4 py-3 font-semibold">Command</th>
                     <th className="px-4 py-3 font-semibold w-24">CPU %</th>
                     <th className="px-4 py-3 font-semibold w-24">MEM %</th>
-                    <th className="px-4 py-3 font-semibold w-24">State</th>
+                    <th className="px-4 py-3 font-semibold w-28">
+                      <ColumnFilterHeader
+                        label="State"
+                        options={stateOptions}
+                        selected={stateFilter}
+                        onChange={setStateFilter}
+                      />
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="text-sm divide-y divide-slate-800/50">

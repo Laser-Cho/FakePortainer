@@ -915,7 +915,7 @@ export default function Home() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
+    <div className="h-screen overflow-hidden bg-slate-950 text-slate-100 flex flex-col font-sans">
       <IdleTimeoutGuard
         isAuthenticated={!!authToken}
         onSessionTerminated={handleSessionTerminated}
@@ -942,7 +942,7 @@ export default function Home() {
         onOpenTwoFactor={() => setIsTwoFactorOpen(true)}
       />
 
-      <div className="flex-1 flex w-full max-w-[1920px] mx-auto min-h-[calc(100vh-61px)]">
+      <div className="flex-1 flex w-full max-w-[1920px] mx-auto min-h-0 overflow-hidden">
         <Sidebar
           agents={agents}
           selectedAgentId={selectedAgentId}
@@ -953,7 +953,7 @@ export default function Home() {
           showVersions={showVersions}
         />
 
-        <main className="flex-1 min-w-0 p-4 sm:p-6 md:p-8">
+        <main className="flex-1 min-w-0 h-full overflow-y-auto p-4 sm:p-6 md:p-8">
           {/* Admin Login Security Alert Banner (항목 14-③) */}
           {adminAlertBanner && (
             <div className="mb-6 bg-amber-950/70 border border-amber-700/80 text-amber-100 px-4 py-3 rounded-xl flex items-start justify-between text-xs shadow-lg">

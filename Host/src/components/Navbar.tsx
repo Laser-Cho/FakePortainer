@@ -48,7 +48,7 @@ export default function Navbar({
   const selectedAgent = agents.find((a) => a.id === selectedAgentId);
 
   return (
-    <nav className="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 sticky top-0 z-40 px-4 sm:px-6 md:px-8 py-3.5 shadow-lg">
+    <nav className="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 shrink-0 z-40 px-4 sm:px-6 md:px-8 py-3.5 shadow-lg">
       <div className="max-w-[1920px] mx-auto flex items-center justify-between">
         <div className="flex items-center space-x-3">
           <div className="bg-blue-600/20 p-2 rounded-lg border border-blue-500/30">

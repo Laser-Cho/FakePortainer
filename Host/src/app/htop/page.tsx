@@ -175,7 +175,7 @@ export default function HtopPage() {
   }
 
   return (
-    <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100">
+    <div className="flex flex-col h-screen overflow-hidden bg-slate-950 text-slate-100">
       <IdleTimeoutGuard
         isAuthenticated={!!authToken}
         onSessionTerminated={handleSessionTerminated}
@@ -209,7 +209,7 @@ export default function HtopPage() {
         onOpenTwoFactor={() => setIsTwoFactorOpen(true)}
       />
 
-      <div className="flex flex-1">
+      <div className="flex flex-1 w-full max-w-[1920px] mx-auto min-h-0 overflow-hidden">
         <Sidebar
           agents={agents}
           selectedAgentId={selectedAgentId}
@@ -221,7 +221,7 @@ export default function HtopPage() {
           showVersions={showVersions}
         />
 
-        <main className="flex-1 p-6 overflow-y-auto">
+        <main className="flex-1 min-w-0 h-full p-6 overflow-y-auto">
           <div className="mb-6">
             <h1 className="text-xl font-bold flex items-center space-x-2">
               <Activity className="w-6 h-6 text-emerald-400" />

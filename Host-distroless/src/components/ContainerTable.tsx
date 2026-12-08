@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ContainerInfo, VolumeInfo } from '../lib/types';
 import ConfirmModal from './ConfirmModal';
+import ColumnFilterHeader, { ActiveFilterBar, buildFilterOptions } from './ColumnFilterHeader';
 import { Play, Square, RotateCw, Trash2, FileText, Box, FileCode, Network, Server } from 'lucide-react';
 
 interface ContainerTableProps {
@@ -25,6 +26,89 @@ export default function ContainerTable({
   canModifyNode,
 }: ContainerTableProps) {
   const hasNodeColumn = containers.some((c) => !!c.agentName);
+
+  // Column Filter State
+  const [filters, setFilters] = useState<{
+    state: string[];
+    node: string[];
+    name: string[];
+    image: string[];
+    compose: string[];
+    network: string[];
+    ports: string[];
+  }>({
+    state: [],
+    node: [],
+    name: [],
+    image: [],
+    compose: [],
+    network: [],
+    ports: [],
+  });
+
+  const clearAllFilters = () =>
+    setFilters({ state: [], node: [], name: [], image: [], compose: [], network: [], ports: [] });
+
+  const getNetworkTokens = (c: ContainerInfo) => {
+    if (!c.networks || c.networks.length === 0) return ['-'];
+    const tokens = new Set<string>();
+    for (const net of c.networks) {
+      if (net.name) tokens.add(net.name);
+      if (net.ip) tokens.add(net.ip);
+    }
+    return tokens.size > 0 ? Array.from(tokens) : ['-'];
+  };
+
+  const getPortTokens = (c: ContainerInfo) => {
+    if (!c.ports || c.ports.length === 0) return ['-'];
+    const tokens = new Set<string>();
+    for (const p of c.ports) {
+      tokens.add(`${p.publicPort ? `${p.publicPort}:` : ''}${p.privatePort}/${p.type}`);
+    }
+    return tokens.size > 0 ? Array.from(tokens) : ['-'];
+  };
+
+  const stateOptions = useMemo(
+    () => buildFilterOptions(containers.map((c) => c.state)),
+    [containers]
+  );
+  const nodeOptions = useMemo(
+    () => buildFilterOptions(containers.map((c) => c.agentName || 'Unknown Node')),
+    [containers]
+  );
+  const nameOptions = useMemo(
+    () => buildFilterOptions(containers.map((c) => c.name)),
+    [containers]
+  );
+  const imageOptions = useMemo(
+    () => buildFilterOptions(containers.map((c) => c.image)),
+    [containers]
+  );
+  const composeOptions = useMemo(
+    () => buildFilterOptions(containers.map((c) => c.composeFile || 'Standalone')),
+    [containers]
+  );
+  const networkOptions = useMemo(
+    () => buildFilterOptions(containers.flatMap((c) => getNetworkTokens(c))),
+    [containers]
+  );
+  const portOptions = useMemo(
+    () => buildFilterOptions(containers.flatMap((c) => getPortTokens(c))),
+    [containers]
+  );
+
+  const filteredContainers = useMemo(() => {
+    return containers.filter((c) => {
+      if (filters.state.length > 0 && !filters.state.includes(c.state)) return false;
+      if (filters.node.length > 0 && !filters.node.includes(c.agentName || 'Unknown Node')) return false;
+      if (filters.name.length > 0 && !filters.name.includes(c.name)) return false;
+      if (filters.image.length > 0 && !filters.image.includes(c.image)) return false;
+      if (filters.compose.length > 0 && !filters.compose.includes(c.composeFile || 'Standalone')) return false;
+      if (filters.network.length > 0 && !getNetworkTokens(c).some((t) => filters.network.includes(t))) return false;
+      if (filters.ports.length > 0 && !getPortTokens(c).some((t) => filters.ports.includes(t))) return false;
+      return true;
+    });
+  }, [containers, filters]);
 
   // Modal State
   const [activeModal, setActiveModal] = useState<{
@@ -59,22 +143,101 @@ export default function ContainerTable({
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-lg">
+      <ActiveFilterBar
+        filteredCount={filteredContainers.length}
+        totalCount={containers.length}
+        onClearAll={clearAllFilters}
+        items={[
+          { key: 'state', label: 'Status', selected: filters.state, onClear: () => setFilters((f) => ({ ...f, state: [] })) },
+          { key: 'node', label: 'Node', selected: filters.node, onClear: () => setFilters((f) => ({ ...f, node: [] })) },
+          { key: 'name', label: 'Name', selected: filters.name, onClear: () => setFilters((f) => ({ ...f, name: [] })) },
+          { key: 'image', label: 'Image', selected: filters.image, onClear: () => setFilters((f) => ({ ...f, image: [] })) },
+          { key: 'compose', label: 'Compose', selected: filters.compose, onClear: () => setFilters((f) => ({ ...f, compose: [] })) },
+          { key: 'network', label: 'Network/IP', selected: filters.network, onClear: () => setFilters((f) => ({ ...f, network: [] })) },
+          { key: 'ports', label: 'Ports', selected: filters.ports, onClear: () => setFilters((f) => ({ ...f, ports: [] })) },
+        ]}
+      />
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm text-slate-300">
           <thead className="bg-slate-950/80 text-xs uppercase font-semibold text-slate-400 border-b border-slate-800">
             <tr>
-              <th className="px-6 py-4">Status</th>
-              {hasNodeColumn && <th className="px-6 py-4">Node / Machine</th>}
-              <th className="px-6 py-4">Name</th>
-              <th className="px-6 py-4">Image</th>
-              <th className="px-6 py-4">Docker Compose File</th>
-              <th className="px-6 py-4">Docker Network / Bridge</th>
-              <th className="px-6 py-4">Ports</th>
+              <th className="px-6 py-4">
+                <ColumnFilterHeader
+                  label="Status"
+                  options={stateOptions}
+                  selected={filters.state}
+                  onChange={(state) => setFilters((f) => ({ ...f, state }))}
+                />
+              </th>
+              {hasNodeColumn && (
+                <th className="px-6 py-4">
+                  <ColumnFilterHeader
+                    label="Node / Machine"
+                    options={nodeOptions}
+                    selected={filters.node}
+                    onChange={(node) => setFilters((f) => ({ ...f, node }))}
+                  />
+                </th>
+              )}
+              <th className="px-6 py-4">
+                <ColumnFilterHeader
+                  label="Name"
+                  options={nameOptions}
+                  selected={filters.name}
+                  onChange={(name) => setFilters((f) => ({ ...f, name }))}
+                />
+              </th>
+              <th className="px-6 py-4">
+                <ColumnFilterHeader
+                  label="Image"
+                  options={imageOptions}
+                  selected={filters.image}
+                  onChange={(image) => setFilters((f) => ({ ...f, image }))}
+                />
+              </th>
+              <th className="px-6 py-4">
+                <ColumnFilterHeader
+                  label="Docker Compose File"
+                  options={composeOptions}
+                  selected={filters.compose}
+                  onChange={(compose) => setFilters((f) => ({ ...f, compose }))}
+                />
+              </th>
+              <th className="px-6 py-4">
+                <ColumnFilterHeader
+                  label="Docker Network / Bridge"
+                  options={networkOptions}
+                  selected={filters.network}
+                  onChange={(network) => setFilters((f) => ({ ...f, network }))}
+                />
+              </th>
+              <th className="px-6 py-4">
+                <ColumnFilterHeader
+                  label="Ports"
+                  options={portOptions}
+                  selected={filters.ports}
+                  onChange={(ports) => setFilters((f) => ({ ...f, ports }))}
+                />
+              </th>
               <th className="px-6 py-4 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800">
-            {containers.map((container) => {
+            {filteredContainers.length === 0 ? (
+              <tr>
+                <td colSpan={hasNodeColumn ? 8 : 7} className="px-6 py-12 text-center text-slate-400 text-xs space-y-2">
+                  <p>선택한 필터 조건에 일치하는 컨테이너가 없습니다.</p>
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold transition"
+                  >
+                    전체 필터 초기화
+                  </button>
+                </td>
+              </tr>
+            ) : (
+              filteredContainers.map((container) => {
               const isRunning = container.state === 'running';
               const canModify = canModifyNode
                 ? canModifyNode(container.agentUrl)
@@ -244,7 +407,8 @@ export default function ContainerTable({
                   </td>
                 </tr>
               );
-            })}
+            })
+            )}
           </tbody>
         </table>
       </div>

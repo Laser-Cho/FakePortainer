@@ -329,7 +329,7 @@ export default function VolumesPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
+    <div className="h-screen overflow-hidden bg-slate-950 text-slate-100 flex flex-col font-sans">
       <IdleTimeoutGuard
         isAuthenticated={!!authToken}
         onSessionTerminated={handleSessionTerminated}
@@ -360,7 +360,7 @@ export default function VolumesPage() {
         onOpenTwoFactor={() => setIsTwoFactorOpen(true)}
       />
 
-      <div className="flex-1 flex w-full max-w-[1920px] mx-auto min-h-[calc(100vh-61px)]">
+      <div className="flex-1 flex w-full max-w-[1920px] mx-auto min-h-0 overflow-hidden">
         <Sidebar
           agents={agents}
           selectedAgentId={selectedAgentId}
@@ -372,7 +372,7 @@ export default function VolumesPage() {
           showVersions={showVersions}
         />
 
-        <main className="flex-1 min-w-0 p-4 sm:p-6 md:p-8">
+        <main className="flex-1 min-w-0 h-full overflow-y-auto p-4 sm:p-6 md:p-8">
           <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 gap-4">
             <div>
               <h1 className="text-2xl font-bold text-slate-100 flex items-center space-x-2.5">

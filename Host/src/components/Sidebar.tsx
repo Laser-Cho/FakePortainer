@@ -31,8 +31,8 @@ export default function Sidebar({
   const isVolumesActive = pathname === '/volumes';
 
   return (
-    <aside className="w-64 md:w-72 bg-slate-900/80 border-r border-slate-800 flex flex-col shrink-0 min-h-[calc(100vh-61px)]">
-      <div className="p-4 flex-1 space-y-6">
+    <aside className="w-64 md:w-72 bg-slate-900/80 border-r border-slate-800 flex flex-col shrink-0 h-full overflow-hidden">
+      <div className="p-4 flex-1 overflow-y-auto min-h-0 space-y-6">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2 px-2">
             Navigation
@@ -184,7 +184,7 @@ export default function Sidebar({
       </div>
 
       {currentUserRole === 'admin' && (
-        <div className="p-4 border-t border-slate-800">
+        <div className="p-4 border-t border-slate-800 shrink-0">
           <button
             onClick={onOpenAddAgent}
             className="w-full flex items-center justify-center space-x-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold py-2.5 px-3 rounded-xl border border-slate-700 transition shadow-sm"

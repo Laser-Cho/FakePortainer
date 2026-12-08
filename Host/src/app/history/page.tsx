@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import Navbar from '../../components/Navbar';
 import Sidebar from '../../components/Sidebar';
@@ -9,6 +9,7 @@ import PasswordReauthModal from '../../components/PasswordReauthModal';
 import TwoFactorModal from '../../components/TwoFactorModal';
 import IdleTimeoutGuard from '../../components/IdleTimeoutGuard';
 import NodePermissionsModal from '../../components/NodePermissionsModal';
+import ColumnFilterHeader, { ActiveFilterBar, buildFilterOptions } from '../../components/ColumnFilterHeader';
 import { AgentConfig, HistoryLogItem, NodePermission, SystemLogItem, UserProfile } from '../../lib/types';
 import { summarizeNodePermissions } from '../../lib/permissions';
 import { checkAgentHealthInfo } from '../../lib/api';
@@ -50,6 +51,35 @@ export default function HistoryPage() {
   const [filterLevel, setFilterLevel] = useState<string>('ALL');
 
   const [userList, setUserList] = useState<UserProfile[]>([]);
+
+  // Excel-style per-column filters
+  const [actUserFilter, setActUserFilter] = useState<string[]>([]);
+  const [actIpFilter, setActIpFilter] = useState<string[]>([]);
+  const [actNodeFilter, setActNodeFilter] = useState<string[]>([]);
+  const [actActionFilter, setActActionFilter] = useState<string[]>([]);
+
+  const [sysCatFilter, setSysCatFilter] = useState<string[]>([]);
+  const [sysLvlFilter, setSysLvlFilter] = useState<string[]>([]);
+  const [sysIpFilter, setSysIpFilter] = useState<string[]>([]);
+  const [sysUserFilter, setSysUserFilter] = useState<string[]>([]);
+  const [sysActionFilter, setSysActionFilter] = useState<string[]>([]);
+
+  const [userRoleFilter, setUserRoleFilter] = useState<string[]>([]);
+  const [userStatusFilter, setUserStatusFilter] = useState<string[]>([]);
+
+  const clearAllColumnFilters = () => {
+    setActUserFilter([]);
+    setActIpFilter([]);
+    setActNodeFilter([]);
+    setActActionFilter([]);
+    setSysCatFilter([]);
+    setSysLvlFilter([]);
+    setSysIpFilter([]);
+    setSysUserFilter([]);
+    setSysActionFilter([]);
+    setUserRoleFilter([]);
+    setUserStatusFilter([]);
+  };
 
   const [isLoading, setIsLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -545,45 +575,107 @@ export default function HistoryPage() {
     }
   };
 
-  const filteredActivityLogs = activityLogs.filter((log) => {
-    const matchesAction = filterAction === 'ALL' || log.actionType === filterAction;
+  const actUserOptions = useMemo(
+    () => buildFilterOptions(activityLogs.map((l) => l.user || 'Operator')),
+    [activityLogs]
+  );
+  const actIpOptions = useMemo(
+    () => buildFilterOptions(activityLogs.map((l) => l.clientIp || '127.0.0.1')),
+    [activityLogs]
+  );
+  const actNodeOptions = useMemo(
+    () => buildFilterOptions(activityLogs.map((l) => l.agentName)),
+    [activityLogs]
+  );
+  const actActionOptions = useMemo(
+    () => buildFilterOptions(activityLogs.map((l) => l.actionType)),
+    [activityLogs]
+  );
+
+  const sysCatOptions = useMemo(
+    () => buildFilterOptions(systemLogs.map((l) => l.category)),
+    [systemLogs]
+  );
+  const sysLvlOptions = useMemo(
+    () => buildFilterOptions(systemLogs.map((l) => l.level)),
+    [systemLogs]
+  );
+  const sysIpOptions = useMemo(
+    () => buildFilterOptions(systemLogs.map((l) => l.clientIp)),
+    [systemLogs]
+  );
+  const sysUserOptions = useMemo(
+    () => buildFilterOptions(systemLogs.map((l) => l.user)),
+    [systemLogs]
+  );
+  const sysActionOptions = useMemo(
+    () => buildFilterOptions(systemLogs.map((l) => l.action)),
+    [systemLogs]
+  );
+
+  const userRoleOptions = useMemo(
+    () => buildFilterOptions(userList.map((u) => u.role)),
+    [userList]
+  );
+  const userStatusOptions = useMemo(
+    () => buildFilterOptions(userList.map((u) => (u.isLocked ? '잠김' : '정상'))),
+    [userList]
+  );
+
+  const filteredActivityLogs = useMemo(() => {
     const q = searchQuery.toLowerCase();
-    const matchesSearch =
-      !searchQuery ||
-      log.agentName.toLowerCase().includes(q) ||
-      log.detail.toLowerCase().includes(q) ||
-      (log.user && log.user.toLowerCase().includes(q)) ||
-      (log.userRealName && log.userRealName.toLowerCase().includes(q)) ||
-      (log.clientIp && log.clientIp.toLowerCase().includes(q)) ||
-      (log.containerName && log.containerName.toLowerCase().includes(q));
+    return activityLogs.filter((log) => {
+      if (filterAction !== 'ALL' && log.actionType !== filterAction) return false;
+      if (actUserFilter.length > 0 && !actUserFilter.includes(log.user || 'Operator')) return false;
+      if (actIpFilter.length > 0 && !actIpFilter.includes(log.clientIp || '127.0.0.1')) return false;
+      if (actNodeFilter.length > 0 && !actNodeFilter.includes(log.agentName)) return false;
+      if (actActionFilter.length > 0 && !actActionFilter.includes(log.actionType)) return false;
+      if (!searchQuery) return true;
+      return (
+        log.agentName.toLowerCase().includes(q) ||
+        log.detail.toLowerCase().includes(q) ||
+        (log.user && log.user.toLowerCase().includes(q)) ||
+        (log.userRealName && log.userRealName.toLowerCase().includes(q)) ||
+        (log.clientIp && log.clientIp.toLowerCase().includes(q)) ||
+        (log.containerName && log.containerName.toLowerCase().includes(q))
+      );
+    });
+  }, [activityLogs, filterAction, searchQuery, actUserFilter, actIpFilter, actNodeFilter, actActionFilter]);
 
-    return matchesAction && matchesSearch;
-  });
-
-  const filteredSystemLogs = systemLogs.filter((log) => {
-    const matchesCat = filterCategory === 'ALL' || log.category === filterCategory;
-    const matchesLvl = filterLevel === 'ALL' || log.level === filterLevel;
+  const filteredSystemLogs = useMemo(() => {
     const q = searchQuery.toLowerCase();
-    const matchesSearch =
-      !searchQuery ||
-      log.action.toLowerCase().includes(q) ||
-      log.detail.toLowerCase().includes(q) ||
-      log.clientIp.toLowerCase().includes(q) ||
-      log.user.toLowerCase().includes(q) ||
-      (log.userRealName && log.userRealName.toLowerCase().includes(q));
+    return systemLogs.filter((log) => {
+      if (filterCategory !== 'ALL' && log.category !== filterCategory) return false;
+      if (filterLevel !== 'ALL' && log.level !== filterLevel) return false;
+      if (sysCatFilter.length > 0 && !sysCatFilter.includes(log.category)) return false;
+      if (sysLvlFilter.length > 0 && !sysLvlFilter.includes(log.level)) return false;
+      if (sysIpFilter.length > 0 && !sysIpFilter.includes(log.clientIp)) return false;
+      if (sysUserFilter.length > 0 && !sysUserFilter.includes(log.user)) return false;
+      if (sysActionFilter.length > 0 && !sysActionFilter.includes(log.action)) return false;
+      if (!searchQuery) return true;
+      return (
+        log.action.toLowerCase().includes(q) ||
+        log.detail.toLowerCase().includes(q) ||
+        log.clientIp.toLowerCase().includes(q) ||
+        log.user.toLowerCase().includes(q) ||
+        (log.userRealName && log.userRealName.toLowerCase().includes(q))
+      );
+    });
+  }, [systemLogs, filterCategory, filterLevel, searchQuery, sysCatFilter, sysLvlFilter, sysIpFilter, sysUserFilter, sysActionFilter]);
 
-    return matchesCat && matchesLvl && matchesSearch;
-  });
-
-  const filteredUsers = userList.filter((u) => {
+  const filteredUsers = useMemo(() => {
     const q = searchQuery.toLowerCase();
-    return (
-      !searchQuery ||
-      u.username.toLowerCase().includes(q) ||
-      u.name.toLowerCase().includes(q) ||
-      u.email.toLowerCase().includes(q)
-    );
-  });
+    return userList.filter((u) => {
+      if (userRoleFilter.length > 0 && !userRoleFilter.includes(u.role)) return false;
+      if (userStatusFilter.length > 0 && !userStatusFilter.includes(u.isLocked ? '잠김' : '정상')) return false;
+      if (!searchQuery) return true;
+      return (
+        u.username.toLowerCase().includes(q) ||
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q)
+      );
+    });
+  }, [userList, searchQuery, userRoleFilter, userStatusFilter]);
 
   const getActionBadgeColor = (action: string) => {
     switch (action) {
@@ -652,7 +744,7 @@ export default function HistoryPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
+    <div className="h-screen overflow-hidden bg-slate-950 text-slate-100 flex flex-col font-sans">
       <IdleTimeoutGuard
         isAuthenticated={!!authToken}
         onSessionTerminated={handleSessionTerminated}
@@ -683,7 +775,7 @@ export default function HistoryPage() {
         onOpenTwoFactor={() => setIsTwoFactorOpen(true)}
       />
 
-      <div className="flex-1 flex w-full max-w-[1920px] mx-auto min-h-[calc(100vh-61px)]">
+      <div className="flex-1 flex w-full max-w-[1920px] mx-auto min-h-0 overflow-hidden">
         <Sidebar
           agents={agents}
           selectedAgentId={selectedAgentId}
@@ -695,7 +787,7 @@ export default function HistoryPage() {
           showVersions={showVersions}
         />
 
-        <main className="flex-1 min-w-0 p-4 sm:p-6 md:p-8">
+        <main className="flex-1 min-w-0 h-full overflow-y-auto p-4 sm:p-6 md:p-8">
           {notification && (
             <div
               className={`mb-6 p-4 rounded-xl border flex items-center space-x-2 text-sm shadow-lg ${
@@ -845,6 +937,7 @@ export default function HistoryPage() {
                 setActiveTab('activity');
                 setSearchQuery('');
                 setIntegrityReport(null);
+                clearAllColumnFilters();
               }}
               className={`flex items-center space-x-2 px-5 py-3 text-xs font-bold rounded-t-xl transition border-b-2 ${
                 activeTab === 'activity'
@@ -863,6 +956,7 @@ export default function HistoryPage() {
                     setActiveTab('system');
                     setSearchQuery('');
                     setIntegrityReport(null);
+                    clearAllColumnFilters();
                   }}
                   className={`flex items-center space-x-2 px-5 py-3 text-xs font-bold rounded-t-xl transition border-b-2 ${
                     activeTab === 'system'
@@ -879,6 +973,7 @@ export default function HistoryPage() {
                     setActiveTab('users');
                     setSearchQuery('');
                     setIntegrityReport(null);
+                    clearAllColumnFilters();
                     fetchUsers();
                   }}
                   className={`flex items-center space-x-2 px-5 py-3 text-xs font-bold rounded-t-xl transition border-b-2 ${
@@ -1027,15 +1122,59 @@ export default function HistoryPage() {
           {/* TAB 1: User Activity History */}
           {activeTab === 'activity' && (
             <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
+              <ActiveFilterBar
+                filteredCount={filteredActivityLogs.length}
+                totalCount={activityLogs.length}
+                onClearAll={() => {
+                  setActUserFilter([]);
+                  setActIpFilter([]);
+                  setActNodeFilter([]);
+                  setActActionFilter([]);
+                }}
+                items={[
+                  { key: 'actUser', label: '사용자', selected: actUserFilter, onClear: () => setActUserFilter([]) },
+                  { key: 'actIp', label: '접속 IP', selected: actIpFilter, onClear: () => setActIpFilter([]) },
+                  { key: 'actNode', label: '대상 노드', selected: actNodeFilter, onClear: () => setActNodeFilter([]) },
+                  { key: 'actAction', label: '작업 유형', selected: actActionFilter, onClear: () => setActActionFilter([]) },
+                ]}
+              />
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-950/80 border-b border-slate-800 text-slate-400 text-[11px] uppercase font-bold tracking-wider">
                       <th className="py-3 px-4">작업 시간</th>
-                      <th className="py-3 px-4">사용자 (ID / 실명)</th>
-                      <th className="py-3 px-4">접속 IP</th>
-                      <th className="py-3 px-4">대상 노드</th>
-                      <th className="py-3 px-4">작업 유형</th>
+                      <th className="py-3 px-4">
+                        <ColumnFilterHeader
+                          label="사용자 (ID / 실명)"
+                          options={actUserOptions}
+                          selected={actUserFilter}
+                          onChange={setActUserFilter}
+                        />
+                      </th>
+                      <th className="py-3 px-4">
+                        <ColumnFilterHeader
+                          label="접속 IP"
+                          options={actIpOptions}
+                          selected={actIpFilter}
+                          onChange={setActIpFilter}
+                        />
+                      </th>
+                      <th className="py-3 px-4">
+                        <ColumnFilterHeader
+                          label="대상 노드"
+                          options={actNodeOptions}
+                          selected={actNodeFilter}
+                          onChange={setActNodeFilter}
+                        />
+                      </th>
+                      <th className="py-3 px-4">
+                        <ColumnFilterHeader
+                          label="작업 유형"
+                          options={actActionOptions}
+                          selected={actActionFilter}
+                          onChange={setActActionFilter}
+                        />
+                      </th>
                       <th className="py-3 px-4">상세 내역</th>
                     </tr>
                   </thead>
@@ -1096,16 +1235,69 @@ export default function HistoryPage() {
           {/* TAB 2: System Security Logs (Admin only) */}
           {activeTab === 'system' && currentUserRole === 'admin' && (
             <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
+              <ActiveFilterBar
+                filteredCount={filteredSystemLogs.length}
+                totalCount={systemLogs.length}
+                onClearAll={() => {
+                  setSysCatFilter([]);
+                  setSysLvlFilter([]);
+                  setSysIpFilter([]);
+                  setSysUserFilter([]);
+                  setSysActionFilter([]);
+                }}
+                items={[
+                  { key: 'sysCat', label: '분류', selected: sysCatFilter, onClear: () => setSysCatFilter([]) },
+                  { key: 'sysLvl', label: '레벨', selected: sysLvlFilter, onClear: () => setSysLvlFilter([]) },
+                  { key: 'sysIp', label: '접속 IP', selected: sysIpFilter, onClear: () => setSysIpFilter([]) },
+                  { key: 'sysUser', label: '사용자', selected: sysUserFilter, onClear: () => setSysUserFilter([]) },
+                  { key: 'sysAction', label: '액션', selected: sysActionFilter, onClear: () => setSysActionFilter([]) },
+                ]}
+              />
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-950/80 border-b border-slate-800 text-slate-400 text-[11px] uppercase font-bold tracking-wider">
                       <th className="py-3 px-4">로그 시간</th>
-                      <th className="py-3 px-4">분류 (Category)</th>
-                      <th className="py-3 px-4">레벨</th>
-                      <th className="py-3 px-4">접속 IP</th>
-                      <th className="py-3 px-4">사용자</th>
-                      <th className="py-3 px-4">액션</th>
+                      <th className="py-3 px-4">
+                        <ColumnFilterHeader
+                          label="분류 (Category)"
+                          options={sysCatOptions}
+                          selected={sysCatFilter}
+                          onChange={setSysCatFilter}
+                        />
+                      </th>
+                      <th className="py-3 px-4">
+                        <ColumnFilterHeader
+                          label="레벨"
+                          options={sysLvlOptions}
+                          selected={sysLvlFilter}
+                          onChange={setSysLvlFilter}
+                        />
+                      </th>
+                      <th className="py-3 px-4">
+                        <ColumnFilterHeader
+                          label="접속 IP"
+                          options={sysIpOptions}
+                          selected={sysIpFilter}
+                          onChange={setSysIpFilter}
+                        />
+                      </th>
+                      <th className="py-3 px-4">
+                        <ColumnFilterHeader
+                          label="사용자"
+                          options={sysUserOptions}
+                          selected={sysUserFilter}
+                          onChange={setSysUserFilter}
+                        />
+                      </th>
+                      <th className="py-3 px-4">
+                        <ColumnFilterHeader
+                          label="액션"
+                          options={sysActionOptions}
+                          selected={sysActionFilter}
+                          onChange={setSysActionFilter}
+                        />
+                      </th>
                       <th className="py-3 px-4">상세 감사 로그 내용</th>
                     </tr>
                   </thead>
@@ -1178,17 +1370,44 @@ export default function HistoryPage() {
                 </div>
               </div>
 
+              <ActiveFilterBar
+                filteredCount={filteredUsers.length}
+                totalCount={userList.length}
+                onClearAll={() => {
+                  setUserRoleFilter([]);
+                  setUserStatusFilter([]);
+                }}
+                items={[
+                  { key: 'userRole', label: '역할', selected: userRoleFilter, onClear: () => setUserRoleFilter([]) },
+                  { key: 'userStatus', label: '상태', selected: userStatusFilter, onClear: () => setUserStatusFilter([]) },
+                ]}
+              />
+
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-950/80 border-b border-slate-800 text-slate-400 text-[11px] uppercase font-bold tracking-wider">
                       <th className="py-3 px-4">사용자 아이디</th>
                       <th className="py-3 px-4">실명 / 이메일</th>
-                      <th className="py-3 px-4">역할 (Role)</th>
+                      <th className="py-3 px-4">
+                        <ColumnFilterHeader
+                          label="역할 (Role)"
+                          options={userRoleOptions}
+                          selected={userRoleFilter}
+                          onChange={setUserRoleFilter}
+                        />
+                      </th>
                       <th className="py-3 px-4">노드별 권한</th>
                       <th className="py-3 px-4">접속 허용 IP / 2FA</th>
                       <th className="py-3 px-4">비밀번호 (90일)</th>
-                      <th className="py-3 px-4">계정 상태</th>
+                      <th className="py-3 px-4">
+                        <ColumnFilterHeader
+                          label="계정 상태"
+                          options={userStatusOptions}
+                          selected={userStatusFilter}
+                          onChange={setUserStatusFilter}
+                        />
+                      </th>
                       <th className="py-3 px-4 text-right">관리 액션</th>
                     </tr>
                   </thead>

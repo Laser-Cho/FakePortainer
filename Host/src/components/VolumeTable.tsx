@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AgentConfig, VolumeInfo } from '../lib/types';
+import ColumnFilterHeader, { ActiveFilterBar, buildFilterOptions } from './ColumnFilterHeader';
 import { HardDrive, Search, Server, Box, Trash2, Database } from 'lucide-react';
 
 interface VolumeTableProps {
@@ -22,16 +23,51 @@ export default function VolumeTable({
   canModifyNode,
 }: VolumeTableProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [nodeFilter, setNodeFilter] = useState<string[]>([]);
+  const [driverFilter, setDriverFilter] = useState<string[]>([]);
+  const [attachedFilter, setAttachedFilter] = useState<string[]>([]);
 
-  const filteredVolumes = volumes.filter((v) => {
+  const clearAllFilters = () => {
+    setNodeFilter([]);
+    setDriverFilter([]);
+    setAttachedFilter([]);
+  };
+
+  const getAttachedTokens = (v: VolumeInfo) => {
+    if (!v.attachedContainers || v.attachedContainers.length === 0) {
+      return ['미연결 (Unused)'];
+    }
+    return Array.from(new Set(v.attachedContainers.map((c) => c.name)));
+  };
+
+  const nodeOptions = useMemo(
+    () => buildFilterOptions(volumes.map((v) => v.agentName || 'Local Node')),
+    [volumes]
+  );
+  const driverOptions = useMemo(
+    () => buildFilterOptions(volumes.map((v) => v.driver)),
+    [volumes]
+  );
+  const attachedOptions = useMemo(
+    () => buildFilterOptions(volumes.flatMap((v) => getAttachedTokens(v))),
+    [volumes]
+  );
+
+  const filteredVolumes = useMemo(() => {
     const query = searchQuery.toLowerCase();
-    return (
-      v.name.toLowerCase().includes(query) ||
-      v.driver.toLowerCase().includes(query) ||
-      (v.agentName && v.agentName.toLowerCase().includes(query)) ||
-      v.attachedContainers.some((c) => c.name.toLowerCase().includes(query))
-    );
-  });
+    return volumes.filter((v) => {
+      if (nodeFilter.length > 0 && !nodeFilter.includes(v.agentName || 'Local Node')) return false;
+      if (driverFilter.length > 0 && !driverFilter.includes(v.driver)) return false;
+      if (attachedFilter.length > 0 && !getAttachedTokens(v).some((t) => attachedFilter.includes(t))) return false;
+      if (!query) return true;
+      return (
+        v.name.toLowerCase().includes(query) ||
+        v.driver.toLowerCase().includes(query) ||
+        (v.agentName && v.agentName.toLowerCase().includes(query)) ||
+        v.attachedContainers.some((c) => c.name.toLowerCase().includes(query))
+      );
+    });
+  }, [volumes, searchQuery, nodeFilter, driverFilter, attachedFilter]);
 
   const canModifyVolume = (vol: VolumeInfo, resolvedUrl?: string) => {
     const targetUrl = vol.agentUrl || resolvedUrl;
@@ -73,27 +109,75 @@ export default function VolumeTable({
             <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-purple-500 mb-3" />
             <p className="text-slate-400 text-xs">도커 데몬으로부터 볼륨 정보를 조회하는 중...</p>
           </div>
-        ) : filteredVolumes.length === 0 ? (
+        ) : volumes.length === 0 ? (
           <div className="p-12 text-center">
             <Database className="w-12 h-12 text-slate-600 mx-auto mb-3" />
             <h3 className="text-slate-300 font-semibold text-sm">등록되거나 검색된 도커 볼륨이 없습니다</h3>
             <p className="text-slate-500 text-xs mt-1">컨테이너가 볼륨을 생성하거나 사용하면 여기에 표시됩니다.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="bg-slate-950/80 uppercase font-semibold text-slate-400 border-b border-slate-800">
-                <tr>
-                  <th className="px-6 py-3.5">볼륨 이름 (Volume Name)</th>
-                  <th className="px-6 py-3.5">서버 노드 (Node)</th>
-                  <th className="px-6 py-3.5">드라이버 (Driver)</th>
-                  <th className="px-6 py-3.5">연결된 컨테이너 (Attached Containers)</th>
-                  <th className="px-6 py-3.5">호스트 마운트 지점 (Mountpoint)</th>
-                  {hasAnyDeleteable && <th className="px-6 py-3.5 text-right">제어 (Actions)</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800">
-                {filteredVolumes.map((vol, idx) => {
+          <>
+            <ActiveFilterBar
+              filteredCount={filteredVolumes.length}
+              totalCount={volumes.length}
+              onClearAll={clearAllFilters}
+              items={[
+                { key: 'node', label: '서버 노드', selected: nodeFilter, onClear: () => setNodeFilter([]) },
+                { key: 'driver', label: '드라이버', selected: driverFilter, onClear: () => setDriverFilter([]) },
+                { key: 'attached', label: '연결 컨테이너', selected: attachedFilter, onClear: () => setAttachedFilter([]) },
+              ]}
+            />
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-300">
+                <thead className="bg-slate-950/80 uppercase font-semibold text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="px-6 py-3.5">볼륨 이름 (Volume Name)</th>
+                    <th className="px-6 py-3.5">
+                      <ColumnFilterHeader
+                        label="서버 노드 (Node)"
+                        options={nodeOptions}
+                        selected={nodeFilter}
+                        onChange={setNodeFilter}
+                      />
+                    </th>
+                    <th className="px-6 py-3.5">
+                      <ColumnFilterHeader
+                        label="드라이버 (Driver)"
+                        options={driverOptions}
+                        selected={driverFilter}
+                        onChange={setDriverFilter}
+                      />
+                    </th>
+                    <th className="px-6 py-3.5">
+                      <ColumnFilterHeader
+                        label="연결된 컨테이너 (Attached Containers)"
+                        options={attachedOptions}
+                        selected={attachedFilter}
+                        onChange={setAttachedFilter}
+                      />
+                    </th>
+                    <th className="px-6 py-3.5">호스트 마운트 지점 (Mountpoint)</th>
+                    {hasAnyDeleteable && <th className="px-6 py-3.5 text-right">제어 (Actions)</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {filteredVolumes.length === 0 ? (
+                    <tr>
+                      <td colSpan={hasAnyDeleteable ? 6 : 5} className="px-6 py-12 text-center text-slate-400 text-xs space-y-2">
+                        <p>검색 또는 필터 조건에 일치하는 볼륨이 없습니다.</p>
+                        {(nodeFilter.length > 0 || driverFilter.length > 0 || attachedFilter.length > 0) && (
+                          <button
+                            type="button"
+                            onClick={clearAllFilters}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold transition"
+                          >
+                            컬럼 필터 초기화
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredVolumes.map((vol, idx) => {
                   const agent = agents.find(
                     (a) => (vol.agentUrl && a.url === vol.agentUrl) || (!vol.agentUrl && a.name === vol.agentName)
                   ) || {
@@ -162,10 +246,12 @@ export default function VolumeTable({
                       )}
                     </tr>
                   );
-                })}
-              </tbody>
-            </table>
-          </div>
+                })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>
