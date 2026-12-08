@@ -2,25 +2,40 @@ import { NextResponse } from 'next/server';
 import { getSessionUser } from '../../../lib/server/session';
 import { addSystemLog, getClientIp } from '../../../lib/server/systemLogStore';
 import { getWatchListAgents } from '../../../lib/server/agentStore';
-import { getEffectiveNodePermission } from '../../../lib/permissions';
+import { getEffectiveNodePermission, normalizeNodeUrl } from '../../../lib/permissions';
 import { getAppSettings } from '../../../lib/server/settingsStore';
+import { parseJsonBody } from '../../../lib/server/requestUtil';
 
-const ALLOWED_ENDPOINT_PATTERNS = [
-  /^\/health$/,
-  /^\/api\/containers$/,
-  /^\/api\/containers\/[a-zA-Z0-9_.-]+\/(start|stop|restart)$/,
-  /^\/api\/containers\/[a-zA-Z0-9_.-]+\/?(\?.*)?$/,
-  /^\/api\/images$/,
-  /^\/api\/images\/prune$/,
-  /^\/api\/volumes$/,
-  /^\/api\/volumes\/[a-zA-Z0-9_.%-]+$/,
-  /^\/api\/system\/logs$/,
-  /^\/api\/system\/htop$/,
+const ALLOWED_ENDPOINTS: { pattern: RegExp; methods: string[] }[] = [
+  { pattern: /^\/health$/, methods: ['GET'] },
+  { pattern: /^\/api\/containers$/, methods: ['GET'] },
+  { pattern: /^\/api\/containers\/[a-zA-Z0-9_.-]+\/(start|stop|restart)$/, methods: ['POST'] },
+  { pattern: /^\/api\/containers\/[a-zA-Z0-9_.-]+\/?(\?[^#]*)?$/, methods: ['DELETE'] },
+  { pattern: /^\/api\/images$/, methods: ['GET'] },
+  { pattern: /^\/api\/images\/prune$/, methods: ['POST'] },
+  { pattern: /^\/api\/volumes$/, methods: ['GET'] },
+  { pattern: /^\/api\/volumes\/[a-zA-Z0-9_.%-]+$/, methods: ['DELETE'] },
+  { pattern: /^\/api\/system\/logs$/, methods: ['GET'] },
+  { pattern: /^\/api\/system\/htop$/, methods: ['GET'] },
 ];
 
-function isAllowedEndpoint(endpoint: string): boolean {
-  if (!endpoint || endpoint.includes('..') || endpoint.includes('\\')) return false;
-  return ALLOWED_ENDPOINT_PATTERNS.some((re) => re.test(endpoint));
+function isAllowedEndpoint(endpoint: string, method: string): boolean {
+  if (!endpoint || endpoint.includes('..') || endpoint.includes('\\') || endpoint.includes('#')) {
+    return false;
+  }
+  const pathPart = endpoint.split('?')[0];
+  let decodedPath = pathPart;
+  try {
+    decodedPath = decodeURIComponent(pathPart);
+  } catch {
+    return false;
+  }
+  if (decodedPath.includes('..') || decodedPath.includes('\\')) return false;
+  const segments = decodedPath.split('/').filter(Boolean);
+  if (segments.some((s) => s === '.' || s === '..')) return false;
+
+  const matched = ALLOWED_ENDPOINTS.find((entry) => entry.pattern.test(endpoint));
+  return !!matched && matched.methods.includes(method);
 }
 
 export async function POST(request: Request) {
@@ -44,20 +59,24 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
-    const { agentUrl, endpoint, method = 'GET', payload } = body;
-    const upperMethod = String(method || 'GET').toUpperCase();
+    const parsedBody = await parseJsonBody(request);
+    if (!parsedBody.ok) return parsedBody.response;
+    const { agentUrl, endpoint, method = 'GET', payload } = parsedBody.data;
 
-    if (!agentUrl || !endpoint) {
+    if (typeof agentUrl !== 'string' || typeof endpoint !== 'string' || !agentUrl.trim() || !endpoint.trim()) {
       return NextResponse.json({ error: 'agentUrl and endpoint are required' }, { status: 400 });
     }
+    const upperMethod = String(method || 'GET').toUpperCase();
+    if (!['GET', 'POST', 'DELETE'].includes(upperMethod)) {
+      return NextResponse.json({ error: 'Unsupported HTTP method' }, { status: 400 });
+    }
 
-    const cleanBaseUrl = String(agentUrl).trim().replace(/\/$/, '');
-    const cleanEndpoint = String(endpoint).startsWith('/') ? String(endpoint) : `/${endpoint}`;
+    const cleanBaseUrl = normalizeNodeUrl(agentUrl);
+    const cleanEndpoint = endpoint.trim().startsWith('/') ? endpoint.trim() : `/${endpoint.trim()}`;
 
     // SSRF protection: allow proxying only to registered watch_list agents
     const registeredAgents = getWatchListAgents();
-    const matchedAgent = registeredAgents.find((a) => a.url === cleanBaseUrl);
+    const matchedAgent = registeredAgents.find((a) => normalizeNodeUrl(a.url) === cleanBaseUrl);
     if (!matchedAgent) {
       addSystemLog({
         clientIp,
@@ -71,7 +90,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Forbidden: Unregistered agent URL' }, { status: 403 });
     }
 
-    if (!isAllowedEndpoint(cleanEndpoint)) {
+    if (!isAllowedEndpoint(cleanEndpoint, upperMethod)) {
       addSystemLog({
         clientIp,
         user: user.username,
@@ -79,9 +98,9 @@ export async function POST(request: Request) {
         category: 'ACCESS_DENIED',
         level: 'WARN',
         action: 'PROXY_ENDPOINT_BLOCKED',
-        detail: `허용되지 않은 에이전트 엔드포인트('${cleanEndpoint}') 호출 차단 (IP: ${clientIp})`,
+        detail: `허용되지 않은 에이전트 엔드포인트([${upperMethod}] '${cleanEndpoint}') 호출 차단 (IP: ${clientIp})`,
       });
-      return NextResponse.json({ error: 'Forbidden endpoint' }, { status: 403 });
+      return NextResponse.json({ error: 'Forbidden endpoint or method' }, { status: 403 });
     }
 
     const nodePerm = getEffectiveNodePermission(user.role, user.nodePermissions, matchedAgent.url);
@@ -113,18 +132,19 @@ export async function POST(request: Request) {
       );
     }
 
-    const targetUrl = `${cleanBaseUrl}${cleanEndpoint}`;
+    const targetUrl = `${matchedAgent.url}${cleanEndpoint}`;
 
     // Inject Agent token strictly on server side (browser never handles raw AGENT_SECRET_TOKEN)
     const fetchOptions: RequestInit = {
       method: upperMethod,
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${matchedAgent.token || '1'}`,
       },
     };
 
-    if (payload && (upperMethod === 'POST' || upperMethod === 'PUT' || upperMethod === 'PATCH')) {
+    if (payload && upperMethod === 'POST') {
       fetchOptions.body = JSON.stringify(payload);
     }
 
@@ -135,7 +155,23 @@ export async function POST(request: Request) {
 
     try {
       const res = await fetch(targetUrl, fetchOptions);
-      clearTimeout(timeoutId);
+
+      if (res.status === 204 || res.status === 304) {
+        if (upperMethod !== 'GET' && res.ok) {
+          try {
+            addSystemLog({
+              clientIp,
+              user: user.username,
+              userRealName: user.name,
+              category: 'OPERATION',
+              level: upperMethod === 'DELETE' ? 'WARN' : 'INFO',
+              action: 'PROXY_OPERATION',
+              detail: `[${matchedAgent.name}] ${upperMethod} ${cleanEndpoint} 실행 완료 (HTTP ${res.status})`,
+            });
+          } catch {}
+        }
+        return new NextResponse(null, { status: res.status });
+      }
 
       const contentType = res.headers.get('content-type') || '';
       let data: any = {};
@@ -152,14 +188,29 @@ export async function POST(request: Request) {
         delete data.variant;
       }
 
+      if (upperMethod !== 'GET' && res.ok) {
+        try {
+          addSystemLog({
+            clientIp,
+            user: user.username,
+            userRealName: user.name,
+            category: 'OPERATION',
+            level: upperMethod === 'DELETE' ? 'WARN' : 'INFO',
+            action: 'PROXY_OPERATION',
+            detail: `[${matchedAgent.name}] ${upperMethod} ${cleanEndpoint} 실행 완료 (HTTP ${res.status})`,
+          });
+        } catch {}
+      }
+
       return NextResponse.json(data, { status: res.status });
     } catch (err: any) {
-      clearTimeout(timeoutId);
-      const isTimeout = err.name === 'AbortError';
+      const isTimeout = err?.name === 'AbortError';
       return NextResponse.json(
         { error: isTimeout ? `Request timed out after ${timeoutMs / 1000}s` : 'Agent request failed' },
-        { status: 504 }
+        { status: isTimeout ? 504 : 502 }
       );
+    } finally {
+      clearTimeout(timeoutId);
     }
   } catch (err: any) {
     return NextResponse.json({ error: 'Invalid proxy request' }, { status: 500 });

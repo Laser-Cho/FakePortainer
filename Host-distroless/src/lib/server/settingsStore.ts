@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { writeFileAtomic } from './cryptoUtil';
 
 export interface AppSettings {
   showVersions: boolean;
@@ -10,8 +11,21 @@ const DEFAULT_SETTINGS: AppSettings = {
 };
 
 function getSettingsFilePath(): string {
+  const envPath = process.env.SETTINGS_PATH?.trim();
+  if (envPath) {
+    try {
+      if (fs.existsSync(envPath) && fs.statSync(envPath).isDirectory()) {
+        return path.join(envPath, 'settings.json');
+      }
+      const parentDir = path.dirname(envPath);
+      if (!fs.existsSync(parentDir)) {
+        fs.mkdirSync(parentDir, { recursive: true });
+      }
+    } catch {}
+    return envPath;
+  }
+
   const candidates = [
-    process.env.SETTINGS_PATH,
     '/app/data/settings.json',
     path.join(process.cwd(), 'data', 'settings.json'),
     path.join(process.cwd(), 'settings.json'),
@@ -38,7 +52,7 @@ function getSettingsFilePath(): string {
       fs.mkdirSync(defaultDir, { recursive: true });
     }
   } catch {}
-  return process.env.SETTINGS_PATH || path.join(defaultDir, 'settings.json');
+  return path.join(defaultDir, 'settings.json');
 }
 
 export function getAppSettings(): AppSettings {
@@ -64,10 +78,6 @@ export function updateAppSettings(patch: Partial<AppSettings>): AppSettings {
   };
 
   const filePath = getSettingsFilePath();
-  const parentDir = path.dirname(filePath);
-  if (!fs.existsSync(parentDir)) {
-    fs.mkdirSync(parentDir, { recursive: true });
-  }
-  fs.writeFileSync(filePath, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
+  writeFileAtomic(filePath, JSON.stringify(next, null, 2) + '\n', 0o600);
   return next;
 }

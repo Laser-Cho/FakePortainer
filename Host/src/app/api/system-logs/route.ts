@@ -6,15 +6,17 @@ import {
   verifySystemLogsIntegrity,
 } from '../../../lib/server/systemLogStore';
 import { getSessionUser } from '../../../lib/server/session';
+import { parseJsonBody } from '../../../lib/server/requestUtil';
 
 export const dynamic = 'force-dynamic';
 
 function escapeCsv(val: unknown): string {
   const s = String(val ?? '');
-  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-    return `"${s.replace(/"/g, '""')}"`;
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return s;
+  return safe;
 }
 
 export async function GET(request: Request) {
@@ -142,8 +144,9 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
-    const { category, action, detail, level } = body;
+    const parsedBody = await parseJsonBody(request);
+    if (!parsedBody.ok) return parsedBody.response;
+    const { category, action, detail, level } = parsedBody.data;
 
     if (!category || !action || !detail) {
       return NextResponse.json({ error: 'category, action, and detail are required' }, { status: 400 });

@@ -12,7 +12,7 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
     return response;
   } catch (err: any) {
     clearTimeout(id);
-    if (err.name === 'AbortError') {
+    if (err?.name === 'AbortError') {
       throw new Error(`Request timed out after ${timeoutMs / 1000}s`);
     }
     throw err;
@@ -96,7 +96,8 @@ export async function controlContainer(
   removeVolumes?: boolean
 ): Promise<void> {
   const method = action === 'remove' ? 'DELETE' : 'POST';
-  let endpoint = `/api/containers/${containerId}/${action === 'remove' ? '' : action}`;
+  const encodedId = encodeURIComponent(containerId);
+  let endpoint = action === 'remove' ? `/api/containers/${encodedId}` : `/api/containers/${encodedId}/${action}`;
   if (action === 'remove') {
     const queryParams: string[] = ['force=true'];
     if (removeVolumes) {

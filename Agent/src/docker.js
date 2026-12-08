@@ -4,8 +4,8 @@ const fs = require('fs');
 const socketPath = process.env.DOCKER_SOCKET || '/var/run/docker.sock';
 const isSocketAvailable = fs.existsSync(socketPath);
 
-const docker = new Docker({
-  socketPath: isSocketAvailable ? socketPath : undefined
-});
+const docker = process.env.DOCKER_HOST
+  ? new Docker()
+  : new Docker({ socketPath });
 
 module.exports = { docker, isSocketAvailable };

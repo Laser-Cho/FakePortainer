@@ -4,6 +4,7 @@ import { getWatchListAgents } from '../../../../lib/server/agentStore';
 import { addSystemLog, getClientIp } from '../../../../lib/server/systemLogStore';
 import { getSessionUser } from '../../../../lib/server/session';
 import { canViewNode } from '../../../../lib/permissions';
+import { checkRateLimit } from '../../../../lib/server/rateLimit';
 import { ClusterStatusResponse, ClusterNodeSummary, ContainerInfo } from '../../../../lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -15,6 +16,15 @@ export async function GET(request: Request) {
   // Support either authenticated user session OR dedicated CLUSTER_API_KEY header for external system integration
   const apiKeyHeader = request.headers.get('x-api-key') || '';
   const clusterApiKey = process.env.CLUSTER_API_KEY || '';
+  if (apiKeyHeader && (!session || !user)) {
+    const rl = checkRateLimit(`cluster-apikey:${clientIp}`, 20, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `요청이 너무 많습니다. ${rl.retryAfterSec}초 후 다시 시도해 주세요.` },
+        { status: 429 }
+      );
+    }
+  }
   let validApiKey = false;
   if (clusterApiKey && apiKeyHeader) {
     const headerBuf = Buffer.from(apiKeyHeader, 'utf-8');
@@ -51,11 +61,11 @@ export async function GET(request: Request) {
         try {
           const healthRes = await fetch(`${agent.url}/health`, {
             method: 'GET',
+            redirect: 'error',
             signal: controller.signal,
           });
 
           if (!healthRes.ok) {
-            clearTimeout(timeoutId);
             return {
               agent,
               isOnline: false,
@@ -65,13 +75,12 @@ export async function GET(request: Request) {
 
           const containersRes = await fetch(`${agent.url}/api/containers`, {
             method: 'GET',
+            redirect: 'error',
             headers: {
               Authorization: `Bearer ${agent.token}`,
             },
             signal: controller.signal,
           });
-
-          clearTimeout(timeoutId);
 
           if (!containersRes.ok) {
             return {

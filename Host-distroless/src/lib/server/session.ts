@@ -3,7 +3,6 @@ import { User, UserRole } from '../types';
 import {
   clearUserActiveSession,
   findUserById,
-  findUserByUsername,
   isPasswordExpired,
   touchUserActivity,
 } from './userStore';
@@ -60,7 +59,7 @@ export function parseSessionToken(token: string): SessionData | null {
     const payload: SessionData = JSON.parse(decrypted.toString('utf-8'));
 
     const maxAgeMs = 7 * 24 * 60 * 60 * 1000;
-    if (Date.now() - payload.issuedAt > maxAgeMs) {
+    if (typeof payload.issuedAt !== 'number' || !Number.isFinite(payload.issuedAt) || Date.now() - payload.issuedAt > maxAgeMs) {
       return null;
     }
 
@@ -96,8 +95,8 @@ export function getSessionUser(
   idleRemainingSeconds?: number;
 } {
   const cookieHeader = request.headers.get('cookie') || '';
-  const match = cookieHeader.match(/fakeportainer_session=([^;]+)/);
-  let token = match ? match[1] : '';
+  const match = cookieHeader.match(/(?:^|;\s*)fakeportainer_session=([^;]+)/);
+  let token = match ? match[1].trim() : '';
 
   if (!token) {
     const authHeader = request.headers.get('authorization') || '';
@@ -115,10 +114,12 @@ export function getSessionUser(
     return { session: null, errorReason: 'UNAUTHENTICATED' };
   }
 
-  const user = findUserById(session.userId) || findUserByUsername(session.username);
+  const user = findUserById(session.userId);
   if (!user) {
     return { session: null, errorReason: 'UNAUTHENTICATED' };
   }
+  session.role = user.role;
+  session.name = user.name;
 
   if (user.isLocked) {
     return { session: null, errorReason: 'LOCKED' };
@@ -163,9 +164,9 @@ export function getSessionUser(
   const lastActivityMs = user.lastActivityAt
     ? new Date(user.lastActivityAt).getTime()
     : session.issuedAt;
-  const elapsedMs = Date.now() - lastActivityMs;
+  const elapsedMs = Number.isFinite(lastActivityMs) ? Date.now() - lastActivityMs : Number.POSITIVE_INFINITY;
 
-  if (elapsedMs > idleTimeoutMs) {
+  if (!Number.isFinite(lastActivityMs) || elapsedMs > idleTimeoutMs) {
     clearUserActiveSession(user.id, session.sessionId);
     addSystemLog({
       clientIp,

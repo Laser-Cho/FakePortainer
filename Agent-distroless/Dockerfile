@@ -13,6 +13,7 @@ WORKDIR /app
 COPY --from=builder /app ./
 COPY docker-compose.yml /example/docker-compose.yml
 EXPOSE 9000
+ENV NODE_ENV=production
 ENV PORT=9000
 ENV AGENT_SECRET_TOKEN="1"
 CMD ["src/index.js"]

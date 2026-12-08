@@ -11,9 +11,10 @@ RUN node -e 'const fs=require("fs");const now=new Date();const kst=new Date(now.
 FROM node:20-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
-COPY --from=builder /app/package*.json ./
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/.next ./.next
+ENV HOSTNAME="0.0.0.0"
+COPY --from=builder /app/public ./public
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/entrypoint.sh ./entrypoint.sh
 COPY --from=builder /app/build-info.json ./build-info.json
 RUN chmod +x ./entrypoint.sh
@@ -22,4 +23,4 @@ COPY docker-compose.yml /example/docker-compose.yml
 
 EXPOSE 3000
 ENTRYPOINT ["/app/entrypoint.sh"]
-CMD ["npm", "start"]
+CMD ["node", "server.js"]

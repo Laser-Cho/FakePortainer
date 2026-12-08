@@ -11,12 +11,15 @@ import {
   updateUserNodePermissions,
   setUserTwoFactor,
   markReauthVerified,
+  recordLoginAttempt,
 } from '../../../lib/server/userStore';
 import { getWatchListAgents } from '../../../lib/server/agentStore';
 import { normalizeNodeUrl } from '../../../lib/permissions';
 import { NodePermission } from '../../../lib/types';
 import { getSessionUser } from '../../../lib/server/session';
 import { addSystemLog, getClientIp } from '../../../lib/server/systemLogStore';
+import { checkRateLimit } from '../../../lib/server/rateLimit';
+import { parseJsonBody } from '../../../lib/server/requestUtil';
 
 // GET /api/users - List all users (admin only + recent password re-verification)
 export async function GET(request: Request) {
@@ -82,11 +85,45 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    const body = await request.json();
-    const { userId, action, role, tempPassword, allowedIps, nodePermissions, approvalNote, confirmPassword } = body;
+    const parsedBody = await parseJsonBody(request);
+    if (!parsedBody.ok) return parsedBody.response;
+    const { userId, action, role, tempPassword, allowedIps, nodePermissions, approvalNote, confirmPassword } = parsedBody.data;
 
     if (!isReauthRecentlyVerified(operator)) {
-      if (!confirmPassword || !verifyPassword(confirmPassword, operator.passwordHash, operator.salt)) {
+      const rl = checkRateLimit(`users-reauth:${operator.id}:${clientIp}`, 10, 5 * 60 * 1000);
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { error: `비밀번호 재확인 시도가 너무 많습니다. ${rl.retryAfterSec}초 후 다시 시도해 주세요.` },
+          { status: 429 }
+        );
+      }
+      if (typeof confirmPassword !== 'string' || !confirmPassword || !verifyPassword(confirmPassword, operator.passwordHash, operator.salt)) {
+        if (confirmPassword) {
+          const attempt = recordLoginAttempt(operator.username, false, clientIp);
+          addSystemLog({
+            clientIp,
+            user: operator.username,
+            userRealName: operator.name,
+            category: 'ACCESS_DENIED',
+            level: 'WARN',
+            action: 'USERS_REAUTH_FAILED',
+            detail: `관리자 작업 중 비밀번호 재확인 실패 (실패 횟수: ${attempt.user?.failedLoginAttempts || 1}/5, IP: ${clientIp})`,
+          });
+          if (attempt.lockedNow) {
+            const res = NextResponse.json(
+              { error: '비밀번호 5회 연속 불일치로 관리자 계정이 잠겼습니다.', isLocked: true },
+              { status: 403 }
+            );
+            res.cookies.set('fakeportainer_session', '', {
+              httpOnly: true,
+              sameSite: 'lax',
+              secure: process.env.COOKIE_SECURE === 'true',
+              path: '/',
+              maxAge: 0,
+            });
+            return res;
+          }
+        }
         return NextResponse.json(
           { error: '권한/계정 변경을 위해 관리자 비밀번호 재확인이 필요합니다.', requireReauth: true },
           { status: 403 }

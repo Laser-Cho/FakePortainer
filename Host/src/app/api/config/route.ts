@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { NextResponse } from 'next/server';
 import { getAppSettings, updateAppSettings } from '../../../lib/server/settingsStore';
+import { parseJsonBody } from '../../../lib/server/requestUtil';
 import { getSessionUser } from '../../../lib/server/session';
 import { addSystemLog, getClientIp } from '../../../lib/server/systemLogStore';
 
@@ -76,7 +77,9 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const parsedBody = await parseJsonBody(request);
+    if (!parsedBody.ok) return parsedBody.response;
+    const body = parsedBody.data;
     if (typeof body?.showVersions !== 'boolean') {
       return NextResponse.json({ error: '유효한 showVersions(boolean) 값이 필요합니다.' }, { status: 400 });
     }

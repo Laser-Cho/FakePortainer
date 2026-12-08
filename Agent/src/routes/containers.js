@@ -4,8 +4,13 @@ const { docker } = require('../docker');
 
 const VALID_ID_REGEX = /^[a-zA-Z0-9_.-]{1,128}$/;
 
+function resolveDockerStatus(err) {
+  const code = Number(err?.statusCode);
+  return Number.isInteger(code) && code >= 400 && code < 600 ? code : 500;
+}
+
 router.param('id', (req, res, next, id) => {
-  if (!VALID_ID_REGEX.test(id)) {
+  if (id === '.' || id === '..' || !VALID_ID_REGEX.test(id)) {
     return res.status(400).json({ error: 'Invalid container identifier' });
   }
   next();
@@ -82,7 +87,10 @@ router.post('/:id/start', async (req, res) => {
     await container.start();
     res.json({ success: true, message: `Container ${req.params.id} started successfully` });
   } catch (err) {
-    res.status(500).json({ error: `Failed to start container: ${err.message}` });
+    if (Number(err?.statusCode) === 304) {
+      return res.json({ success: true, alreadyRunning: true, message: `Container ${req.params.id} is already running` });
+    }
+    res.status(resolveDockerStatus(err)).json({ error: `Failed to start container: ${err.message}` });
   }
 });
 
@@ -93,7 +101,10 @@ router.post('/:id/stop', async (req, res) => {
     await container.stop();
     res.json({ success: true, message: `Container ${req.params.id} stopped successfully` });
   } catch (err) {
-    res.status(500).json({ error: `Failed to stop container: ${err.message}` });
+    if (Number(err?.statusCode) === 304) {
+      return res.json({ success: true, alreadyStopped: true, message: `Container ${req.params.id} is already stopped` });
+    }
+    res.status(resolveDockerStatus(err)).json({ error: `Failed to stop container: ${err.message}` });
   }
 });
 
@@ -104,7 +115,7 @@ router.post('/:id/restart', async (req, res) => {
     await container.restart();
     res.json({ success: true, message: `Container ${req.params.id} restarted successfully` });
   } catch (err) {
-    res.status(500).json({ error: `Failed to restart container: ${err.message}` });
+    res.status(resolveDockerStatus(err)).json({ error: `Failed to restart container: ${err.message}` });
   }
 });
 
@@ -129,23 +140,33 @@ router.delete('/:id', async (req, res) => {
 
     await container.remove({ force, v: removeVolumes });
 
+    const removedVolumes = [];
+    const failedVolumes = [];
+
     // Explicitly delete named volumes if requested
     if (removeVolumes && volumeNames.length > 0) {
       for (const volName of volumeNames) {
         try {
           const vol = docker.getVolume(volName);
           await vol.remove();
+          removedVolumes.push(volName);
           console.log(`[Agent Container Delete] Successfully removed associated volume '${volName}'`);
         } catch (volErr) {
+          failedVolumes.push({ name: volName, error: volErr.message });
           console.warn(`[Agent Container Delete] Failed to remove volume '${volName}': ${volErr.message}`);
         }
       }
     }
 
-    res.json({ success: true, message: `Container ${req.params.id} removed successfully` });
+    res.json({
+      success: true,
+      message: `Container ${req.params.id} removed successfully`,
+      removedVolumes,
+      failedVolumes,
+    });
   } catch (err) {
     console.error(`Error deleting container ${req.params.id}:`, err.message);
-    res.status(500).json({ error: `Failed to remove container: ${err.message}` });
+    res.status(resolveDockerStatus(err)).json({ error: `Failed to remove container: ${err.message}` });
   }
 });
 

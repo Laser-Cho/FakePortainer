@@ -3,10 +3,16 @@ import { AgentConfig, NodePermission, UserRole } from './types';
 export function normalizeNodeUrl(url: string): string {
   let clean = String(url || '').trim();
   if (!clean) return '';
-  if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
+  if (!/^https?:\/\//i.test(clean)) {
     clean = `http://${clean}`;
   }
-  return clean.replace(/\/$/, '');
+  try {
+    const parsed = new URL(clean);
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.protocol}//${parsed.host}${pathname}`;
+  } catch {
+    return clean.replace(/^https?:\/\//i, (m) => m.toLowerCase()).replace(/\/+$/, '');
+  }
 }
 
 export function getEffectiveNodePermission(

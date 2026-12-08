@@ -10,10 +10,9 @@ const MAX_WS_BUFFERED_BYTES = 4 * 1024 * 1024;
 const MAX_PENDING_BYTES = 2 * 1024 * 1024;
 
 function safeEqual(a, b) {
-  const bufA = Buffer.from(String(a || ''));
-  const bufB = Buffer.from(String(b || ''));
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+  const hashA = crypto.createHash('sha256').update(String(a || '')).digest();
+  const hashB = crypto.createHash('sha256').update(String(b || '')).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
 }
 
 function setupLogStreamWebSocket(wss) {
@@ -29,6 +28,7 @@ function setupLogStreamWebSocket(wss) {
     let logStream = null;
     let heartbeatTimer = null;
     let resumeTimer = null;
+    let expTimer = null;
     let cleanedUp = false;
 
     const cleanup = () => {
@@ -41,6 +41,10 @@ function setupLogStreamWebSocket(wss) {
       if (resumeTimer) {
         clearInterval(resumeTimer);
         resumeTimer = null;
+      }
+      if (expTimer) {
+        clearTimeout(expTimer);
+        expTimer = null;
       }
       if (logStream && typeof logStream.destroy === 'function') {
         logStream.destroy();
@@ -60,8 +64,8 @@ function setupLogStreamWebSocket(wss) {
       }
     };
 
-    const match = pathname.match(/\/api\/containers\/([^\/]+)\/logs/);
-    if (!match || !VALID_ID_REGEX.test(match[1])) {
+    const match = pathname.match(/^\/api\/containers\/([^\/]+)\/logs$/);
+    if (!match || match[1] === '.' || match[1] === '..' || !VALID_ID_REGEX.test(match[1])) {
       sendJson({ type: 'error', data: 'Invalid logs endpoint path' });
       return ws.close(1002, 'Invalid path');
     }
@@ -69,6 +73,7 @@ function setupLogStreamWebSocket(wss) {
     const containerId = match[1];
 
     let isAuthorized = false;
+    let tokenExpMs = null;
     if (token && safeEqual(token, AGENT_SECRET_TOKEN)) {
       isAuthorized = true;
     } else if (token) {
@@ -76,6 +81,9 @@ function setupLogStreamWebSocket(wss) {
         const decoded = jwt.verify(String(token), AGENT_SECRET_TOKEN, { algorithms: ['HS256'] });
         if (decoded && decoded.scope === 'ws-logs' && decoded.containerId === containerId) {
           isAuthorized = true;
+          if (typeof decoded.exp === 'number') {
+            tokenExpMs = decoded.exp * 1000 - Date.now();
+          }
         }
       } catch (e) {}
     }
@@ -83,6 +91,20 @@ function setupLogStreamWebSocket(wss) {
     if (!isAuthorized) {
       sendJson({ type: 'error', data: 'Unauthorized WebSocket connection' });
       return ws.close(1008, 'Unauthorized');
+    }
+
+    if (tokenExpMs !== null) {
+      if (tokenExpMs <= 0) {
+        sendJson({ type: 'error', data: 'WebSocket session token expired' });
+        return ws.close(1008, 'Token expired');
+      }
+      expTimer = setTimeout(() => {
+        sendJson({ type: 'info', data: '\n=== WebSocket session token expired ===' });
+        cleanup();
+        if (ws.readyState === ws.OPEN) {
+          ws.close(1008, 'Token expired');
+        }
+      }, tokenExpMs);
     }
 
     try {

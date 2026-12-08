@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import {
-  readWatchListContent,
+  readWatchListContentStrict,
   writeWatchListContent,
   getSafeWatchListAgents,
   makeStableAgentId,
@@ -9,6 +9,7 @@ import { addSystemLog, getClientIp } from '../../../lib/server/systemLogStore';
 import { getSessionUser } from '../../../lib/server/session';
 import { getEffectiveNodePermission, normalizeNodeUrl } from '../../../lib/permissions';
 import { removeNodePermissionsByUrls } from '../../../lib/server/userStore';
+import { parseJsonBody } from '../../../lib/server/requestUtil';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,27 +59,39 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
-    const { name, url, token } = body;
+    const parsedBody = await parseJsonBody(request);
+    if (!parsedBody.ok) return parsedBody.response;
+    const { name, url, token } = parsedBody.data;
 
-    if (!url) {
+    if (typeof url !== 'string' || !url.trim()) {
       return NextResponse.json({ error: 'URL is required' }, { status: 400 });
     }
+    if (/[|\r\n]/.test(url)) {
+      return NextResponse.json({ error: 'URL에 허용되지 않는 문자(|, 줄바꿈)가 포함되어 있습니다.' }, { status: 400 });
+    }
 
-    let targetUrl = String(url).trim();
-    if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
+    let targetUrl = url.trim();
+    if (!/^https?:\/\//i.test(targetUrl)) {
       targetUrl = `http://${targetUrl}`;
     }
-    targetUrl = targetUrl.replace(/\/$/, '');
 
+    let canonicalUrl = '';
     try {
       const parsed = new URL(targetUrl);
       if (!['http:', 'https:'].includes(parsed.protocol)) {
         return NextResponse.json({ error: 'Invalid protocol' }, { status: 400 });
       }
+      if (parsed.username || parsed.password) {
+        return NextResponse.json({ error: 'URL에 인증 정보(사용자명/비밀번호)를 포함할 수 없습니다.' }, { status: 400 });
+      }
+      if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
+        return NextResponse.json({ error: '에이전트 URL은 경로·쿼리·프래그먼트 없이 호스트/포트까지만 입력해 주세요.' }, { status: 400 });
+      }
+      canonicalUrl = normalizeNodeUrl(parsed.origin);
     } catch {
       return NextResponse.json({ error: '유효한 에이전트 URL 형식이 아닙니다.' }, { status: 400 });
     }
+    targetUrl = canonicalUrl;
 
     const targetName = String(name || `Agent (${targetUrl})`)
       .replace(/[|\r\n]/g, '')
@@ -87,7 +100,7 @@ export async function POST(request: Request) {
       .replace(/[|\r\n]/g, '')
       .trim();
 
-    const existingContent = readWatchListContent();
+    const existingContent = readWatchListContentStrict();
     const existingLines = existingContent ? existingContent.split(/\r?\n/) : [];
 
     const normalizedNewUrl = normalizeNodeUrl(targetUrl);
@@ -152,14 +165,15 @@ export async function DELETE(request: Request) {
   }
 
   try {
-    const body = await request.json();
-    const { url, id } = body;
+    const parsedBody = await parseJsonBody(request);
+    if (!parsedBody.ok) return parsedBody.response;
+    const { url, id } = parsedBody.data;
 
     if (!url && !id) {
       return NextResponse.json({ error: 'URL or ID is required' }, { status: 400 });
     }
 
-    const existingContent = readWatchListContent();
+    const existingContent = readWatchListContentStrict();
     if (!existingContent) {
       return NextResponse.json({ error: '삭제할 에이전트 노드를 찾을 수 없습니다.' }, { status: 404 });
     }

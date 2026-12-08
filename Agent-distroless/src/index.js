@@ -63,7 +63,7 @@ app.use(
             if (!origin || allowedOrigins.includes(origin)) {
               callback(null, true);
             } else {
-              callback(new Error('CORS origin not allowed'));
+              callback(null, false);
             }
           },
         }
@@ -92,6 +92,22 @@ app.use('/api/system', authMiddleware, systemRoutes);
 
 // WebSocket Setup for log streaming
 setupLogStreamWebSocket(wss);
+
+// JSON error middleware (avoid HTML stack traces on malformed JSON or runtime errors)
+app.use((err, req, res, next) => {
+  if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+    return res.status(400).json({ error: 'Invalid JSON request payload' });
+  }
+  console.error('[Agent Express Error]', err?.message || err);
+  if (res.headersSent) {
+    return next(err);
+  }
+  return res.status(err?.status || err?.statusCode || 500).json({ error: 'Internal agent error' });
+});
+
+server.on('error', (err) => {
+  console.error('[Agent HTTP Server Error]', err.message);
+});
 
 server.listen(PORT, () => {
   console.log(`[DockWatch Agent] Listening on port ${PORT} (version: ${agentBuildInfo.version}, variant: ${agentBuildInfo.variant})`);

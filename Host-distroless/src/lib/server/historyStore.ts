@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { HistoryLogItem } from '../types';
-import { computeLogChainHash, decryptBufferAuto, encryptTextGCM, normalizeIp } from './cryptoUtil';
+import { computeLogChainHash, decryptBufferAuto, encryptTextGCM, normalizeIp, writeFileAtomic } from './cryptoUtil';
 
 const LEGACY_HEADER = Buffer.from('DWPTHIST:', 'utf-8');
 const LEGACY_KEY = crypto.createHash('sha256').update('DockWatch_History_Key_2026').digest();
@@ -34,18 +34,22 @@ export function getHistoryFilePath(): string {
   return targetPath;
 }
 
-export function readHistoryLogs(): HistoryLogItem[] {
+export function readHistoryLogsStrict(): HistoryLogItem[] {
   const filePath = getHistoryFilePath();
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return [];
+  const buffer = fs.readFileSync(filePath);
+  if (buffer.length === 0) return [];
+  const jsonStr = decryptBufferAuto(buffer, 'history', {
+    header: LEGACY_HEADER,
+    key: LEGACY_KEY,
+    iv: LEGACY_IV,
+  });
+  return JSON.parse(jsonStr || '[]');
+}
+
+export function readHistoryLogs(): HistoryLogItem[] {
   try {
-    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return [];
-    const buffer = fs.readFileSync(filePath);
-    if (buffer.length === 0) return [];
-    const jsonStr = decryptBufferAuto(buffer, 'history', {
-      header: LEGACY_HEADER,
-      key: LEGACY_KEY,
-      iv: LEGACY_IV,
-    });
-    return JSON.parse(jsonStr || '[]');
+    return readHistoryLogsStrict();
   } catch (e) {
     console.error('[HistoryStore] Failed to read history log', e);
     return [];
@@ -64,11 +68,11 @@ function writeHistoryLogs(logs: HistoryLogItem[]): void {
     .slice(-50000);
 
   const binaryBuffer = encryptTextGCM(JSON.stringify(retained), 'history');
-  fs.writeFileSync(filePath, binaryBuffer, { mode: 0o600 });
+  writeFileAtomic(filePath, binaryBuffer, 0o600);
 }
 
 export function appendHistoryLog(entry: Omit<HistoryLogItem, 'id' | 'timestamp' | 'prevHash' | 'entryHash'>): HistoryLogItem {
-  const currentLogs = readHistoryLogs();
+  const currentLogs = readHistoryLogsStrict();
   const lastEntry = currentLogs.length > 0 ? currentLogs[currentLogs.length - 1] : undefined;
   const prevHash = lastEntry?.entryHash || 'GENESIS';
 
@@ -109,22 +113,28 @@ export function verifyHistoryLogsIntegrity(): {
   const tamperedIds: string[] = [];
   let verifiedCount = 0;
   let legacyUnchainedCount = 0;
+  let seenChained = false;
   let expectedPrevHash = 'GENESIS';
 
   for (const item of logs) {
     if (!item.entryHash) {
-      legacyUnchainedCount++;
+      if (seenChained) {
+        tamperedIds.push(item.id);
+      } else {
+        legacyUnchainedCount++;
+      }
       expectedPrevHash = 'GENESIS';
       continue;
     }
 
     const { prevHash, entryHash, ...rest } = item;
     const recomputed = computeLogChainHash(prevHash || 'GENESIS', rest);
-    if (recomputed !== entryHash || (verifiedCount > 0 && prevHash !== expectedPrevHash)) {
+    if (recomputed !== entryHash || (seenChained && prevHash !== expectedPrevHash)) {
       tamperedIds.push(item.id);
     } else {
       verifiedCount++;
     }
+    seenChained = true;
     expectedPrevHash = entryHash;
   }
 

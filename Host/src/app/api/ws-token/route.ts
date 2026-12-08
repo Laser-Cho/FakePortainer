@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server';
 import { getSessionUser } from '../../../lib/server/session';
 import { getWatchListAgents } from '../../../lib/server/agentStore';
 import { signAgentJwt } from '../../../lib/server/cryptoUtil';
-import { canViewNode } from '../../../lib/permissions';
+import { canViewNode, normalizeNodeUrl } from '../../../lib/permissions';
 import { addSystemLog, getClientIp } from '../../../lib/server/systemLogStore';
+import { parseJsonBody } from '../../../lib/server/requestUtil';
 
 export async function POST(request: Request) {
   const clientIp = getClientIp(request);
@@ -13,19 +14,20 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
-    const { agentUrl, containerId } = body;
-    if (!agentUrl) {
+    const parsedBody = await parseJsonBody(request);
+    if (!parsedBody.ok) return parsedBody.response;
+    const { agentUrl, containerId } = parsedBody.data;
+    if (typeof agentUrl !== 'string' || !agentUrl.trim()) {
       return NextResponse.json({ error: 'agentUrl is required' }, { status: 400 });
     }
-    const cleanContainerId = String(containerId || '').trim();
-    if (!cleanContainerId || !/^[a-zA-Z0-9_.-]{1,128}$/.test(cleanContainerId)) {
+    const cleanContainerId = typeof containerId === 'string' ? containerId.trim() : '';
+    if (!cleanContainerId || cleanContainerId === '.' || cleanContainerId === '..' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(cleanContainerId)) {
       return NextResponse.json({ error: 'Valid containerId is required' }, { status: 400 });
     }
 
-    const normalized = agentUrl.trim().replace(/\/$/, '');
+    const normalized = normalizeNodeUrl(agentUrl);
     const agents = getWatchListAgents();
-    const matched = agents.find((a) => a.url === normalized);
+    const matched = agents.find((a) => normalizeNodeUrl(a.url) === normalized);
     if (!matched || !matched.token) {
       return NextResponse.json({ error: 'Registered agent not found' }, { status: 403 });
     }

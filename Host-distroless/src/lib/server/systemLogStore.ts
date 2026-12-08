@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { SystemLogCategory, SystemLogItem, SystemLogLevel } from '../types';
-import { computeLogChainHash, decryptBufferAuto, encryptTextGCM, normalizeIp } from './cryptoUtil';
+import { computeLogChainHash, decryptBufferAuto, encryptTextGCM, normalizeIp, writeFileAtomic } from './cryptoUtil';
 
 const LEGACY_HEADER = Buffer.from('DWPTSYSLOG:', 'utf-8');
 const LEGACY_KEY = crypto.createHash('sha256').update('DockWatch_SysLog_Key_2026').digest();
@@ -34,8 +34,29 @@ export function getClientIp(request: Request): string {
 }
 
 function getSystemLogsFilePath(): string {
+  const envPath = process.env.SYSTEM_LOG_PATH?.trim();
+  if (envPath) {
+    try {
+      if (fs.existsSync(envPath)) {
+        const stat = fs.statSync(envPath);
+        if (stat.isFile()) return envPath;
+        if (stat.isDirectory()) {
+          const innerFile = path.join(envPath, 'system_logs.bin');
+          if (!fs.existsSync(innerFile)) {
+            fs.writeFileSync(innerFile, '');
+          }
+          return innerFile;
+        }
+      }
+      const parentDir = path.dirname(envPath);
+      if (!fs.existsSync(parentDir)) {
+        fs.mkdirSync(parentDir, { recursive: true });
+      }
+    } catch {}
+    return envPath;
+  }
+
   const candidates = [
-    process.env.SYSTEM_LOG_PATH,
     '/app/data/system_logs.bin',
     path.join(process.cwd(), 'data', 'system_logs.bin'),
     path.join(process.cwd(), 'system_logs.bin'),
@@ -77,19 +98,23 @@ function getSystemLogsFilePath(): string {
   return targetPath;
 }
 
-export function readSystemLogs(): SystemLogItem[] {
+export function readSystemLogsStrict(): SystemLogItem[] {
   const filePath = getSystemLogsFilePath();
-  try {
-    if (!fs.existsSync(filePath)) return [];
-    const buffer = fs.readFileSync(filePath);
-    if (buffer.length === 0) return [];
+  if (!fs.existsSync(filePath)) return [];
+  const buffer = fs.readFileSync(filePath);
+  if (buffer.length === 0) return [];
 
-    const jsonStr = decryptBufferAuto(buffer, 'syslogs', {
-      header: LEGACY_HEADER,
-      key: LEGACY_KEY,
-      iv: LEGACY_IV,
-    });
-    return JSON.parse(jsonStr || '[]');
+  const jsonStr = decryptBufferAuto(buffer, 'syslogs', {
+    header: LEGACY_HEADER,
+    key: LEGACY_KEY,
+    iv: LEGACY_IV,
+  });
+  return JSON.parse(jsonStr || '[]');
+}
+
+export function readSystemLogs(): SystemLogItem[] {
+  try {
+    return readSystemLogsStrict();
   } catch (e) {
     console.error('[SystemLogStore] Failed to read system logs', e);
     return [];
@@ -123,7 +148,7 @@ function writeSystemLogs(logs: SystemLogItem[]): void {
   const filePath = getSystemLogsFilePath();
   const retained = applyRetentionPolicy(logs);
   const binaryBuffer = encryptTextGCM(JSON.stringify(retained), 'syslogs');
-  fs.writeFileSync(filePath, binaryBuffer, { mode: 0o600 });
+  writeFileAtomic(filePath, binaryBuffer, 0o600);
 }
 
 export function addSystemLog(entry: {
@@ -135,7 +160,24 @@ export function addSystemLog(entry: {
   action: string;
   detail: string;
 }): SystemLogItem {
-  const logs = readSystemLogs();
+  let logs: SystemLogItem[];
+  try {
+    logs = readSystemLogsStrict();
+  } catch (err) {
+    console.error('[SystemLogStore] Skipping write to avoid overwriting unreadable log store', err);
+    return {
+      id: `syslog-unsaved-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      clientIp: normalizeIp(entry.clientIp || '127.0.0.1'),
+      user: entry.user || 'anonymous',
+      userRealName: entry.userRealName,
+      category: entry.category,
+      chainType: getChainType(entry.category),
+      level: entry.level || 'INFO',
+      action: entry.action,
+      detail: entry.detail,
+    };
+  }
   const chainType = getChainType(entry.category);
   const prevSameChain = logs.find((l) => l.chainType === chainType && !!l.entryHash);
   const prevHash = prevSameChain?.entryHash || 'GENESIS';
@@ -183,15 +225,20 @@ export function verifySystemLogsIntegrity(): {
   const tamperedIds: string[] = [];
   let legacyUnchainedCount = 0;
 
+  let anySeenChained = false;
   const chainStates = {
-    LEGACY: { verifiedCount: 0, expectedPrevHash: 'GENESIS' },
-    AUTH: { verifiedCount: 0, expectedPrevHash: 'GENESIS' },
-    GENERAL: { verifiedCount: 0, expectedPrevHash: 'GENESIS' },
+    LEGACY: { verifiedCount: 0, seenChained: false, expectedPrevHash: 'GENESIS' },
+    AUTH: { verifiedCount: 0, seenChained: false, expectedPrevHash: 'GENESIS' },
+    GENERAL: { verifiedCount: 0, seenChained: false, expectedPrevHash: 'GENESIS' },
   };
 
   for (const item of chronological) {
     if (!item.entryHash) {
-      legacyUnchainedCount++;
+      if (anySeenChained) {
+        tamperedIds.push(item.id);
+      } else {
+        legacyUnchainedCount++;
+      }
       chainStates.LEGACY.expectedPrevHash = 'GENESIS';
       continue;
     }
@@ -201,11 +248,13 @@ export function verifySystemLogsIntegrity(): {
 
     const { prevHash, entryHash, ...rest } = item;
     const recomputed = computeLogChainHash(prevHash || 'GENESIS', rest);
-    if (recomputed !== entryHash || (state.verifiedCount > 0 && prevHash !== state.expectedPrevHash)) {
+    if (recomputed !== entryHash || (state.seenChained && prevHash !== state.expectedPrevHash)) {
       tamperedIds.push(item.id);
     } else {
       state.verifiedCount++;
     }
+    anySeenChained = true;
+    state.seenChained = true;
     state.expectedPrevHash = entryHash;
   }
 

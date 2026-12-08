@@ -6,16 +6,33 @@ import {
   readHistoryLogs,
   verifyHistoryLogsIntegrity,
 } from '../../../lib/server/historyStore';
-import { canModifyNode, canViewNode } from '../../../lib/permissions';
+import { canModifyNode, canViewNode, normalizeNodeUrl } from '../../../lib/permissions';
+import { getWatchListAgents } from '../../../lib/server/agentStore';
+import { parseJsonBody } from '../../../lib/server/requestUtil';
 
 export const dynamic = 'force-dynamic';
 
+const ALLOWED_HISTORY_ACTIONS = new Set([
+  'START',
+  'STOP',
+  'RESTART',
+  'DELETE',
+  'REMOVE',
+  'PRUNE_IMAGES',
+  'ADD_AGENT',
+  'REMOVE_AGENT',
+  'VOLUME_DELETE',
+  'DELETE_VOLUME',
+  'DETECTED_CHANGE',
+]);
+
 function escapeCsv(val: unknown): string {
   const s = String(val ?? '');
-  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-    return `"${s.replace(/"/g, '""')}"`;
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return s;
+  return safe;
 }
 
 export async function GET(request: Request) {
@@ -36,7 +53,7 @@ export async function GET(request: Request) {
   let logs = readHistoryLogs();
 
   if (user.role !== 'admin') {
-    logs = logs.filter((l) => !l.agentUrl || canViewNode(user.role, user.nodePermissions, l.agentUrl));
+    logs = logs.filter((l) => !!l.agentUrl && canViewNode(user.role, user.nodePermissions, l.agentUrl));
   }
 
   if (agentName) {
@@ -50,7 +67,7 @@ export async function GET(request: Request) {
 
   if (limitStr) {
     const limit = parseInt(limitStr, 10);
-    if (!isNaN(limit)) logs = logs.slice(0, limit);
+    if (!isNaN(limit) && limit > 0) logs = logs.slice(0, limit);
   }
 
   if (format === 'csv') {
@@ -103,30 +120,47 @@ export async function POST(request: Request) {
     if (!session || !sessionUser) {
       return NextResponse.json({ error: '인증이 필요합니다.' }, { status: 401 });
     }
-    const body = await request.json();
-    const { agentName, agentUrl, containerId, containerName, actionType, detail } = body;
+    const parsedBody = await parseJsonBody(request);
+    if (!parsedBody.ok) return parsedBody.response;
+    const { agentName, agentUrl, containerId, containerName, actionType, detail } = parsedBody.data;
+
+    const cleanAction = String(actionType || '').trim().toUpperCase();
+    const cleanDetail = String(detail || '').trim().slice(0, 1000);
+    if (!cleanAction || !cleanDetail) {
+      return NextResponse.json({ error: 'actionType and detail are required' }, { status: 400 });
+    }
+    if (!ALLOWED_HISTORY_ACTIONS.has(cleanAction)) {
+      return NextResponse.json({ error: '허용되지 않은 작업 유형입니다.' }, { status: 400 });
+    }
+
+    const registeredAgents = getWatchListAgents();
+    const normAgentUrl = agentUrl ? normalizeNodeUrl(String(agentUrl)) : '';
+    const matchedAgent = normAgentUrl
+      ? registeredAgents.find((a) => normalizeNodeUrl(a.url) === normAgentUrl)
+      : undefined;
 
     if (sessionUser.role !== 'admin') {
-      if (!agentUrl || !canModifyNode(sessionUser.role, sessionUser.nodePermissions, String(agentUrl))) {
+      if (!normAgentUrl || !matchedAgent || !canModifyNode(sessionUser.role, sessionUser.nodePermissions, matchedAgent.url)) {
         return NextResponse.json({ error: 'Permission denied' }, { status: 403 });
       }
     }
 
-    if (!actionType || !detail) {
-      return NextResponse.json({ error: 'actionType and detail are required' }, { status: 400 });
-    }
+    const resolvedAgentName = (matchedAgent?.name || String(agentName || 'System')).trim().slice(0, 200);
+    const resolvedAgentUrl = matchedAgent?.url || normAgentUrl;
+    const cleanContainerId = containerId ? String(containerId).trim().slice(0, 128) : undefined;
+    const cleanContainerName = containerName ? String(containerName).trim().slice(0, 200) : undefined;
 
     // Enforce authenticated operator identity (prevent spoofing another user)
     const resolvedUser = sessionUser.username;
     const resolvedRealName = sessionUser.name;
 
     const newItem = appendHistoryLog({
-      agentName: agentName || 'System',
-      agentUrl: agentUrl || '',
-      containerId,
-      containerName,
-      actionType,
-      detail,
+      agentName: resolvedAgentName,
+      agentUrl: resolvedAgentUrl,
+      containerId: cleanContainerId,
+      containerName: cleanContainerName,
+      actionType: cleanAction,
+      detail: cleanDetail,
       user: resolvedUser,
       userRealName: resolvedRealName,
       clientIp: clientIp || '127.0.0.1',
@@ -138,9 +172,9 @@ export async function POST(request: Request) {
         user: resolvedUser,
         userRealName: resolvedRealName,
         category: 'OPERATION',
-        level: String(actionType).includes('DELETE') ? 'WARN' : 'INFO',
-        action: actionType,
-        detail: `[${agentName || 'Node'}] ${detail}`,
+        level: cleanAction.includes('DELETE') ? 'WARN' : 'INFO',
+        action: cleanAction,
+        detail: `[${resolvedAgentName}] ${cleanDetail}`,
       });
     } catch (e) {}
 

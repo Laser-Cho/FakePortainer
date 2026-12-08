@@ -4,6 +4,9 @@ interface RateLimitBucket {
 }
 
 const buckets = new Map<string, RateLimitBucket>();
+const MAX_BUCKETS = 10000;
+const SWEEP_INTERVAL_MS = 30000;
+let lastSweepAt = 0;
 
 export function checkRateLimit(
   key: string,
@@ -11,7 +14,8 @@ export function checkRateLimit(
   windowMs: number
 ): { allowed: boolean; retryAfterSec: number } {
   const now = Date.now();
-  if (buckets.size > 1000) {
+  if (buckets.size > 500 && now - lastSweepAt >= SWEEP_INTERVAL_MS) {
+    lastSweepAt = now;
     buckets.forEach((entry, k) => {
       if (entry.resetAt <= now) {
         buckets.delete(k);
@@ -21,6 +25,12 @@ export function checkRateLimit(
   const existing = buckets.get(key);
 
   if (!existing || existing.resetAt <= now) {
+    if (!existing && buckets.size >= MAX_BUCKETS) {
+      for (const k of buckets.keys()) {
+        buckets.delete(k);
+        if (buckets.size < MAX_BUCKETS) break;
+      }
+    }
     buckets.set(key, { count: 1, resetAt: now + windowMs });
     return { allowed: true, retryAfterSec: 0 };
   }

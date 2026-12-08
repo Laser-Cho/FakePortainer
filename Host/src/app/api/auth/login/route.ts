@@ -6,11 +6,13 @@ import {
   verifyPassword,
   isPasswordExpired,
   setUserActiveSession,
+  recordTotpStep,
 } from '../../../../lib/server/userStore';
 import { createSessionToken, getGlobalAllowedIps } from '../../../../lib/server/session';
 import { addSystemLog, getClientIp, readSystemLogs } from '../../../../lib/server/systemLogStore';
-import { isIpAllowed, verifyTotpToken } from '../../../../lib/server/cryptoUtil';
+import { isIpAllowed, verifyTotpTokenWithStep } from '../../../../lib/server/cryptoUtil';
 import { checkRateLimit } from '../../../../lib/server/rateLimit';
+import { parseJsonBody } from '../../../../lib/server/requestUtil';
 
 function clearAuthCookie(response: NextResponse) {
   response.cookies.set('fakeportainer_session', '', {
@@ -57,10 +59,11 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
-    const { username, password, totpCode } = body;
+    const parsedBody = await parseJsonBody(request);
+    if (!parsedBody.ok) return parsedBody.response;
+    const { username, password, totpCode } = parsedBody.data;
 
-    if (!username || !password) {
+    if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
       return NextResponse.json({ error: '아이디와 비밀번호를 입력해 주세요.' }, { status: 400 });
     }
 
@@ -188,8 +191,8 @@ export async function POST(request: Request) {
         });
       }
 
-      const otpValid = verifyTotpToken(user.twoFactorSecret, String(totpCode));
-      if (!otpValid) {
+      const otpRes = verifyTotpTokenWithStep(user.twoFactorSecret, String(totpCode), 1, user.lastTotpStep);
+      if (!otpRes.valid) {
         const attemptResult = recordLoginAttempt(user.username, false, clientIp);
         const currentFailCount = attemptResult.user?.failedLoginAttempts || 1;
         addSystemLog({
@@ -220,6 +223,9 @@ export async function POST(request: Request) {
           { status: 401 }
         );
       }
+      if (otpRes.step !== undefined) {
+        recordTotpStep(user.id, otpRes.step);
+      }
     }
 
     const prevLoginAt = user.lastLoginAt;
@@ -227,6 +233,7 @@ export async function POST(request: Request) {
     const requirePasswordChange = isPasswordExpired(user.passwordChangedAt) || !!user.mustChangePassword;
 
     if (requirePasswordChange) {
+      recordLoginAttempt(user.username, true, clientIp);
       addSystemLog({
         clientIp,
         user: user.username,

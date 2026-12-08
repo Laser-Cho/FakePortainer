@@ -3,7 +3,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { NodePermission, User, UserProfile } from '../types';
 import { normalizeNodeUrl } from '../permissions';
-import { decryptBufferAuto, encryptTextGCM } from './cryptoUtil';
+import { decryptBufferAuto, encryptTextGCM, isValidIpOrCidrRule, writeFileAtomic } from './cryptoUtil';
 
 const LEGACY_HEADER = Buffer.from('DWPTUSER:', 'utf-8');
 const LEGACY_KEY = crypto.createHash('sha256').update('DockWatch_User_Key_2026').digest();
@@ -39,6 +39,9 @@ export function validatePasswordComplexity(
 ): { valid: boolean; reason?: string } {
   if (!password || password.length < 8) {
     return { valid: false, reason: '비밀번호는 최소 8자 이상이어야 합니다.' };
+  }
+  if (password.length > 256) {
+    return { valid: false, reason: '비밀번호는 최대 256자 이하이어야 합니다.' };
   }
   let categories = 0;
   if (/[a-z]/.test(password)) categories++;
@@ -93,7 +96,7 @@ export function hashPassword(
 }
 
 export function verifyPassword(password: string, storedHash: string, salt: string): boolean {
-  if (!storedHash || !salt) return false;
+  if (typeof password !== 'string' || password.length > 256 || !storedHash || !salt) return false;
 
   if (storedHash.startsWith('pbkdf2$')) {
     const parts = storedHash.split('$');
@@ -116,8 +119,29 @@ export function verifyPassword(password: string, storedHash: string, salt: strin
 }
 
 function getUsersFilePath(): string {
+  const envPath = process.env.USERS_PATH?.trim();
+  if (envPath) {
+    try {
+      if (fs.existsSync(envPath)) {
+        const stat = fs.statSync(envPath);
+        if (stat.isFile()) return envPath;
+        if (stat.isDirectory()) {
+          const innerFile = path.join(envPath, 'users.bin');
+          if (!fs.existsSync(innerFile)) {
+            fs.writeFileSync(innerFile, '');
+          }
+          return innerFile;
+        }
+      }
+      const parentDir = path.dirname(envPath);
+      if (!fs.existsSync(parentDir)) {
+        fs.mkdirSync(parentDir, { recursive: true });
+      }
+    } catch {}
+    return envPath;
+  }
+
   const candidates = [
-    process.env.USERS_PATH,
     '/app/data/users.bin',
     path.join(process.cwd(), 'data', 'users.bin'),
     path.join(process.cwd(), 'users.bin'),
@@ -161,28 +185,27 @@ function getUsersFilePath(): string {
 
 function readUsersRaw(): User[] {
   const filePath = getUsersFilePath();
-  try {
-    if (!fs.existsSync(filePath)) return [];
-    const buffer = fs.readFileSync(filePath);
-    if (buffer.length === 0) return [];
+  if (!fs.existsSync(filePath)) return [];
+  const buffer = fs.readFileSync(filePath);
+  if (buffer.length === 0) return [];
 
-    const jsonStr = decryptBufferAuto(buffer, 'users', {
-      header: LEGACY_HEADER,
-      key: LEGACY_KEY,
-      iv: LEGACY_IV,
-    });
-    return JSON.parse(jsonStr || '[]');
-  } catch (e) {
-    console.error('[UserStore] Failed to read users', e);
-    return [];
+  const jsonStr = decryptBufferAuto(buffer, 'users', {
+    header: LEGACY_HEADER,
+    key: LEGACY_KEY,
+    iv: LEGACY_IV,
+  });
+  const parsed = JSON.parse(jsonStr || '[]');
+  if (!Array.isArray(parsed)) {
+    throw new Error('[UserStore] Decrypted users store is not an array');
   }
+  return parsed;
 }
 
 export function writeUsersRaw(users: User[]): void {
   const filePath = getUsersFilePath();
   const jsonStr = JSON.stringify(users, null, 2);
   const binaryBuffer = encryptTextGCM(jsonStr, 'users');
-  fs.writeFileSync(filePath, binaryBuffer, { mode: 0o600 });
+  writeFileAtomic(filePath, binaryBuffer, 0o600);
 }
 
 export function ensureDefaultAdmin(): User[] {
@@ -411,6 +434,7 @@ export function setUserActiveSession(
   user.activeSessionId = sessionId;
   user.activeSessionIp = clientIp;
   user.lastActivityAt = new Date().toISOString();
+  user.reauthVerifiedAt = undefined;
   writeUsersRaw(users);
 
   return { hadActiveSession, previousIp };
@@ -490,6 +514,9 @@ export function updateUserPassword(userId: string, newPassword: string): { succe
   user.isLocked = false;
   user.lockReason = undefined;
   user.mustChangePassword = false;
+  user.activeSessionId = undefined;
+  user.activeSessionIp = undefined;
+  user.reauthVerifiedAt = undefined;
 
   writeUsersRaw(users);
   return { success: true };
@@ -508,8 +535,14 @@ export function updateUserRole(userId: string, newRole: 'admin' | 'user' | 'moni
     }
   }
 
+  const prevRole = user.role;
   user.role = newRole;
-  if (newRole === 'monitor' && user.nodePermissions) {
+  if (prevRole !== newRole) {
+    user.activeSessionId = undefined;
+    user.activeSessionIp = undefined;
+    user.reauthVerifiedAt = undefined;
+  }
+  if ((newRole === 'monitor' || (prevRole === 'admin' && newRole === 'user')) && user.nodePermissions) {
     const cleaned: Record<string, NodePermission> = {};
     for (const [k, v] of Object.entries(user.nodePermissions)) {
       cleaned[k] = v === 'modify' ? 'view' : v;
@@ -538,6 +571,9 @@ export function unlockUser(
     user.salt = salt;
     user.passwordChangedAt = new Date().toISOString();
     user.mustChangePassword = true;
+    user.activeSessionId = undefined;
+    user.activeSessionIp = undefined;
+    user.reauthVerifiedAt = undefined;
   }
 
   user.isLocked = false;
@@ -553,7 +589,14 @@ export function updateUserAllowedIps(userId: string, allowedIps: string[]): { su
   const user = users.find((u) => u.id === userId);
   if (!user) return { success: false, error: 'User not found' };
 
-  user.allowedIps = allowedIps.map((ip) => ip.trim()).filter(Boolean);
+  const cleaned = allowedIps.map((ip) => ip.trim()).filter(Boolean);
+  for (const rule of cleaned) {
+    if (!isValidIpOrCidrRule(rule)) {
+      return { success: false, error: `유효하지 않은 IP/CIDR 형식입니다: ${rule}` };
+    }
+  }
+
+  user.allowedIps = cleaned;
   writeUsersRaw(users);
   return { success: true };
 }
@@ -623,14 +666,28 @@ export function setUserTwoFactor(
   const user = users.find((u) => u.id === userId);
   if (!user) return { success: false, error: 'User not found' };
 
+  if (enabled && !secret && !user.twoFactorSecret) {
+    return { success: false, error: '유효한 OTP 시크릿이 필요합니다.' };
+  }
+
   user.twoFactorEnabled = enabled;
   if (enabled && secret) {
     user.twoFactorSecret = secret;
   } else if (!enabled) {
     user.twoFactorSecret = undefined;
   }
+  user.lastTotpStep = undefined;
+  user.reauthVerifiedAt = undefined;
   writeUsersRaw(users);
   return { success: true };
+}
+
+export function recordTotpStep(userId: string, step: number): void {
+  const users = ensureDefaultAdmin();
+  const user = users.find((u) => u.id === userId);
+  if (!user) return;
+  user.lastTotpStep = step;
+  writeUsersRaw(users);
 }
 
 export function deleteUser(userId: string): { success: boolean; error?: string } {

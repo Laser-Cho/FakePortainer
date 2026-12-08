@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { AgentConfig } from '../types';
-import { decryptBufferAuto, encryptTextGCM } from './cryptoUtil';
+import { decryptBufferAuto, encryptTextGCM, writeFileAtomic } from './cryptoUtil';
 import { normalizeNodeUrl } from '../permissions';
 
 export function makeStableAgentId(rawUrl: string): string {
@@ -27,8 +27,29 @@ export function decryptBinaryToText(buffer: Buffer): string {
 }
 
 export function getWatchListFilePath(): string {
+  const envPath = process.env.WATCH_LIST_PATH?.trim();
+  if (envPath) {
+    try {
+      if (fs.existsSync(envPath)) {
+        const stat = fs.statSync(envPath);
+        if (stat.isFile()) return envPath;
+        if (stat.isDirectory()) {
+          const innerFile = path.join(envPath, 'data.bin');
+          if (!fs.existsSync(innerFile)) {
+            fs.writeFileSync(innerFile, '');
+          }
+          return innerFile;
+        }
+      }
+      const parentDir = path.dirname(envPath);
+      if (!fs.existsSync(parentDir)) {
+        fs.mkdirSync(parentDir, { recursive: true });
+      }
+    } catch {}
+    return envPath;
+  }
+
   const candidates = [
-    process.env.WATCH_LIST_PATH,
     '/app/watch_list.bin',
     '/app/watch_list.txt',
     path.join(process.cwd(), 'data', 'watch_list.bin'),
@@ -128,11 +149,20 @@ export function parseAgentsFromFileContent(fileContent: string): AgentConfig[] {
   return agents;
 }
 
+export function readWatchListContentStrict(): string {
+  const filePath = getWatchListFilePath();
+  if (!fs.existsSync(filePath)) return '';
+  const buffer = fs.readFileSync(filePath);
+  if (buffer.length === 0) return '';
+  return decryptBinaryToText(buffer);
+}
+
 export function readWatchListContent(): string {
   const filePath = getWatchListFilePath();
   if (fs.existsSync(filePath)) {
     try {
       const buffer = fs.readFileSync(filePath);
+      if (buffer.length === 0) return '';
       return decryptBinaryToText(buffer);
     } catch (e) {
       console.error(`[WatchList Store] Failed to read ${filePath}`, e);
@@ -144,7 +174,7 @@ export function readWatchListContent(): string {
 export function writeWatchListContent(content: string): void {
   const filePath = getWatchListFilePath();
   const binaryBuffer = encryptTextToBinary(content);
-  fs.writeFileSync(filePath, binaryBuffer, { mode: 0o600 });
+  writeFileAtomic(filePath, binaryBuffer, 0o600);
 }
 
 export function getWatchListAgents(): AgentConfig[] {

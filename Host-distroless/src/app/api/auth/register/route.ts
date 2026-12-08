@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createUser } from '../../../../lib/server/userStore';
 import { addSystemLog, getClientIp } from '../../../../lib/server/systemLogStore';
 import { checkRateLimit } from '../../../../lib/server/rateLimit';
+import { parseJsonBody } from '../../../../lib/server/requestUtil';
 
 export async function POST(request: Request) {
   const clientIp = getClientIp(request);
@@ -15,10 +16,20 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
-    const { username, password, name, email } = body;
+    const parsedBody = await parseJsonBody(request);
+    if (!parsedBody.ok) return parsedBody.response;
+    const { username, password, name, email } = parsedBody.data;
 
-    if (!username || !password || !name || !email) {
+    if (
+      typeof username !== 'string' ||
+      typeof password !== 'string' ||
+      typeof name !== 'string' ||
+      typeof email !== 'string' ||
+      !username.trim() ||
+      !password ||
+      !name.trim() ||
+      !email.trim()
+    ) {
       return NextResponse.json(
         { error: '아이디, 비밀번호, 실명, 이메일을 모두 입력해 주세요.' },
         { status: 400 }

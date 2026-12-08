@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import {
   findUserByUsername,
@@ -5,11 +6,14 @@ import {
   updateUserPassword,
   validatePasswordComplexity,
   recordLoginAttempt,
+  setUserActiveSession,
+  recordTotpStep,
 } from '../../../../lib/server/userStore';
-import { getGlobalAllowedIps, getSessionUser } from '../../../../lib/server/session';
+import { createSessionToken, getGlobalAllowedIps, getSessionUser } from '../../../../lib/server/session';
 import { addSystemLog, getClientIp } from '../../../../lib/server/systemLogStore';
-import { isIpAllowed, verifyTotpToken } from '../../../../lib/server/cryptoUtil';
+import { isIpAllowed, verifyTotpTokenWithStep } from '../../../../lib/server/cryptoUtil';
 import { checkRateLimit } from '../../../../lib/server/rateLimit';
+import { parseJsonBody } from '../../../../lib/server/requestUtil';
 
 function clearAuthCookie(response: NextResponse) {
   response.cookies.set('fakeportainer_session', '', {
@@ -43,13 +47,14 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
-    const { username, currentPassword, newPassword, totpCode } = body;
+    const parsedBody = await parseJsonBody(request);
+    if (!parsedBody.ok) return parsedBody.response;
+    const { username, currentPassword, newPassword, totpCode } = parsedBody.data;
 
     const { user: sessionUser } = getSessionUser(request, { allowExpiredPassword: true });
-    const targetUsername = sessionUser ? sessionUser.username : (username ? username.trim() : '');
+    const targetUsername = sessionUser ? sessionUser.username : (typeof username === 'string' ? username.trim() : '');
 
-    if (!targetUsername || !currentPassword || !newPassword) {
+    if (!targetUsername || typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
       return NextResponse.json(
         { error: '아이디, 현재 비밀번호, 새로운 비밀번호를 모두 입력해 주세요.' },
         { status: 400 }
@@ -135,8 +140,8 @@ export async function POST(request: Request) {
         );
       }
 
-      const otpValid = verifyTotpToken(user.twoFactorSecret, String(totpCode));
-      if (!otpValid) {
+      const otpRes = verifyTotpTokenWithStep(user.twoFactorSecret, String(totpCode), 1, user.lastTotpStep);
+      if (!otpRes.valid) {
         const attemptResult = recordLoginAttempt(user.username, false, clientIp);
         const currentFailCount = attemptResult.user?.failedLoginAttempts || 1;
         addSystemLog({
@@ -167,6 +172,9 @@ export async function POST(request: Request) {
           { status: 401 }
         );
       }
+      if (otpRes.step !== undefined) {
+        recordTotpStep(user.id, otpRes.step);
+      }
     }
 
     const complexity = validatePasswordComplexity(newPassword, user.username);
@@ -189,10 +197,27 @@ export async function POST(request: Request) {
       detail: `사용자 '${user.username}' (${user.name}) 비밀번호 변경 성공 - 90일 유효기간 갱신 완료 (IP: ${clientIp})`,
     });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       message: '비밀번호가 성공적으로 변경되었습니다. (90일 유효기간 갱신)',
     });
+
+    if (sessionUser) {
+      const freshSessionId = crypto.randomUUID();
+      setUserActiveSession(user.id, freshSessionId, clientIp);
+      const freshToken = createSessionToken(user, freshSessionId);
+      response.cookies.set('fakeportainer_session', freshToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.COOKIE_SECURE === 'true',
+        path: '/',
+        maxAge: 60 * 60 * 24 * 7,
+      });
+    } else {
+      clearAuthCookie(response);
+    }
+
+    return response;
   } catch (err: any) {
     return NextResponse.json({ error: err.message || '비밀번호 변경 중 오류가 발생했습니다.' }, { status: 500 });
   }

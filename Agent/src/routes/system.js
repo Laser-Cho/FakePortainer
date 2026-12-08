@@ -1,6 +1,13 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const { StringDecoder } = require('string_decoder');
+const si = require('systeminformation');
 const router = express.Router();
 const { docker } = require('../docker');
+const { collectHostHtop, resolveProcRoot } = require('../lib/hostHtop');
+
+const MAX_EVENT_BYTES = 2 * 1024 * 1024;
 
 // GET /api/system/logs - Fetch recent Docker daemon events and system info
 router.get('/logs', async (req, res) => {
@@ -14,15 +21,23 @@ router.get('/logs', async (req, res) => {
     const eventStream = await docker.getEvents({ since, until: nowSec });
 
     let rawEvents = '';
+    let receivedBytes = 0;
     let responded = false;
+    const decoder = new StringDecoder('utf8');
 
-    const finish = () => {
-      if (responded) return;
-      responded = true;
+    const cleanupStream = () => {
       clearTimeout(safetyTimer);
       try {
         eventStream.destroy();
       } catch (e) {}
+    };
+
+    const finish = () => {
+      if (responded) return;
+      responded = true;
+      rawEvents += decoder.end();
+      cleanupStream();
+      if (res.writableEnded || res.destroyed) return;
 
       const events = rawEvents
         .split('\n')
@@ -53,8 +68,27 @@ router.get('/logs', async (req, res) => {
 
     const safetyTimer = setTimeout(finish, 2000);
 
+    req.on('close', () => {
+      if (!responded) {
+        responded = true;
+        cleanupStream();
+      }
+    });
+
     eventStream.on('data', (chunk) => {
-      rawEvents += chunk.toString('utf-8');
+      if (responded) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (receivedBytes + buf.length > MAX_EVENT_BYTES) {
+        const remaining = MAX_EVENT_BYTES - receivedBytes;
+        if (remaining > 0) {
+          rawEvents += decoder.write(buf.subarray(0, remaining));
+          receivedBytes += remaining;
+        }
+        finish();
+        return;
+      }
+      receivedBytes += buf.length;
+      rawEvents += decoder.write(buf);
     });
 
     eventStream.on('end', finish);
@@ -62,23 +96,24 @@ router.get('/logs', async (req, res) => {
     eventStream.on('error', (err) => {
       if (!responded) {
         responded = true;
-        clearTimeout(safetyTimer);
-        res.status(500).json({ error: `Failed to fetch system logs: ${err.message}` });
+        cleanupStream();
+        if (!res.writableEnded && !res.destroyed) {
+          res.status(500).json({ error: `Failed to fetch system logs: ${err.message}` });
+        }
       }
     });
   } catch (err) {
-    res.status(500).json({ error: `Failed to fetch system logs: ${err.message}` });
+    if (!res.writableEnded && !res.destroyed) {
+      res.status(500).json({ error: `Failed to fetch system logs: ${err.message}` });
+    }
   }
 });
-
-const fs = require('fs');
-const si = require('systeminformation');
-const { collectHostHtop } = require('../lib/hostHtop');
 
 // GET /api/system/htop - Fetch running processes and system resources from host /proc
 router.get('/htop', async (req, res) => {
   try {
-    if (fs.existsSync('/host/proc/stat') || fs.existsSync('/proc/stat')) {
+    const procRoot = resolveProcRoot();
+    if (fs.existsSync(path.join(procRoot, 'stat'))) {
       const htopData = await collectHostHtop();
       return res.json(htopData);
     }
@@ -90,21 +125,26 @@ router.get('/htop', async (req, res) => {
 
     res.json({
       scope: 'host',
+      procSource: 'systeminformation',
       cpu: {
         load: cpu.currentLoad,
         user: cpu.currentLoadUser,
         sys: cpu.currentLoadSystem,
+        cores: cpu.cpus ? cpu.cpus.length : 1,
       },
       mem: {
         total: mem.total,
         used: mem.active,
         free: mem.available,
       },
+      loadAvg: [0, 0, 0],
+      uptimeSec: Math.floor(si.time().uptime || 0),
       processes: processes.list.map((p) => ({
         pid: p.pid,
         name: p.name,
         cpu: p.cpu,
         mem: p.mem,
+        memRssBytes: p.memRss ? p.memRss * 1024 : 0,
         user: p.user,
         state: p.state,
       })),

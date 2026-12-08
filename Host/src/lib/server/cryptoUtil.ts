@@ -1,8 +1,43 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import net from 'net';
 
 const GCM_HEADER = Buffer.from('DWPTGCM1:', 'utf-8');
+
+export function writeFileAtomic(filePath: string, data: Buffer | string, mode = 0o600): void {
+  const parentDir = path.dirname(filePath);
+  if (!fs.existsSync(parentDir)) {
+    fs.mkdirSync(parentDir, { recursive: true });
+  }
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(tmpPath, 'w', mode);
+    fs.writeFileSync(fd, data);
+    try {
+      fs.fsyncSync(fd);
+    } catch {
+      // Ignore fsync errors on filesystems that do not support it
+    }
+    fs.closeSync(fd);
+    fd = null;
+    try {
+      fs.chmodSync(tmpPath, mode);
+    } catch {}
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
+    throw err;
+  }
+}
 
 let cachedMasterKey: Buffer | null = null;
 
@@ -38,21 +73,35 @@ export function getMasterKey(): Buffer {
 
   const dataDir = resolveDataDir();
   const keyFilePath = process.env.MASTER_KEY_PATH || path.join(dataDir, '.master.key');
+  const keyDir = path.dirname(keyFilePath);
+
+  if (fs.existsSync(keyFilePath)) {
+    const hex = fs.readFileSync(keyFilePath, 'utf-8').trim();
+    if (/^[a-fA-F0-9]{64}$/.test(hex)) {
+      cachedMasterKey = Buffer.from(hex, 'hex');
+      return cachedMasterKey;
+    }
+    throw new Error(`[CryptoUtil] Existing master key at ${keyFilePath} is invalid or corrupted`);
+  }
 
   try {
-    if (fs.existsSync(keyFilePath)) {
-      const hex = fs.readFileSync(keyFilePath, 'utf-8').trim();
-      if (/^[a-fA-F0-9]{64}$/.test(hex)) {
-        cachedMasterKey = Buffer.from(hex, 'hex');
-        return cachedMasterKey;
-      }
-    }
-
-    if (!fs.existsSync(dataDir)) {
-      fs.mkdirSync(dataDir, { recursive: true });
+    if (!fs.existsSync(keyDir)) {
+      fs.mkdirSync(keyDir, { recursive: true });
     }
     const generated = crypto.randomBytes(32);
-    fs.writeFileSync(keyFilePath, generated.toString('hex'), { mode: 0o600 });
+    try {
+      fs.writeFileSync(keyFilePath, generated.toString('hex'), { mode: 0o600, flag: 'wx' });
+    } catch (writeErr: any) {
+      if (writeErr?.code === 'EEXIST') {
+        const existingHex = fs.readFileSync(keyFilePath, 'utf-8').trim();
+        if (/^[a-fA-F0-9]{64}$/.test(existingHex)) {
+          cachedMasterKey = Buffer.from(existingHex, 'hex');
+          return cachedMasterKey;
+        }
+        throw new Error(`[CryptoUtil] Concurrent master key at ${keyFilePath} is invalid`);
+      }
+      throw writeErr;
+    }
     try {
       fs.chmodSync(keyFilePath, 0o600);
     } catch {
@@ -61,7 +110,7 @@ export function getMasterKey(): Buffer {
     cachedMasterKey = generated;
     return cachedMasterKey;
   } catch (err) {
-    // Ephemeral fallback if filesystem is read-only
+    console.error('[CryptoUtil] Failed to persist master key; using ephemeral key', err);
     cachedMasterKey = crypto.randomBytes(32);
     return cachedMasterKey;
   }
@@ -95,7 +144,10 @@ export function decryptBufferAuto(
   if (!buffer || buffer.length === 0) return '';
 
   // Modern AES-256-GCM format
-  if (buffer.length > GCM_HEADER.length + 28 && buffer.subarray(0, GCM_HEADER.length).equals(GCM_HEADER)) {
+  if (buffer.length >= GCM_HEADER.length && buffer.subarray(0, GCM_HEADER.length).equals(GCM_HEADER)) {
+    if (buffer.length < GCM_HEADER.length + 28) {
+      throw new Error('Corrupted AES-256-GCM payload');
+    }
     const offset = GCM_HEADER.length;
     const iv = buffer.subarray(offset, offset + 12);
     const authTag = buffer.subarray(offset + 12, offset + 28);
@@ -199,17 +251,31 @@ export function generateTotpCode(secretBase32: string, counter: number): string 
   return (code % 1000000).toString().padStart(6, '0');
 }
 
-export function verifyTotpToken(secretBase32: string, token: string, window = 1): boolean {
+export function verifyTotpTokenWithStep(
+  secretBase32: string,
+  token: string,
+  window = 1,
+  lastUsedStep?: number
+): { valid: boolean; step?: number } {
+  if (typeof secretBase32 !== 'string') return { valid: false };
+  const key = base32Decode(secretBase32);
+  if (key.length < 16) return { valid: false };
   const cleanToken = (token || '').replace(/\s+/g, '');
-  if (!/^\d{6}$/.test(cleanToken)) return false;
+  if (!/^\d{6}$/.test(cleanToken)) return { valid: false };
   const currentCounter = Math.floor(Date.now() / 1000 / 30);
   for (let offset = -window; offset <= window; offset++) {
-    const expected = generateTotpCode(secretBase32, currentCounter + offset);
+    const step = currentCounter + offset;
+    if (typeof lastUsedStep === 'number' && step <= lastUsedStep) continue;
+    const expected = generateTotpCode(secretBase32, step);
     if (crypto.timingSafeEqual(Buffer.from(cleanToken), Buffer.from(expected))) {
-      return true;
+      return { valid: true, step };
     }
   }
-  return false;
+  return { valid: false };
+}
+
+export function verifyTotpToken(secretBase32: string, token: string, window = 1): boolean {
+  return verifyTotpTokenWithStep(secretBase32, token, window).valid;
 }
 
 export function buildOtpAuthUri(username: string, secret: string, issuer = 'DockWatch'): string {
@@ -221,11 +287,26 @@ export function buildOtpAuthUri(username: string, secret: string, issuer = 'Dock
 
 export function normalizeIp(ip: string): string {
   let clean = (ip || '').trim();
-  if (clean.startsWith('::ffff:')) {
+  if (clean.toLowerCase().startsWith('::ffff:')) {
     clean = clean.substring(7);
   }
   if (clean === '::1') return '127.0.0.1';
   return clean;
+}
+
+export function isValidIpOrCidrRule(rawRule: string): boolean {
+  const rule = normalizeIp(rawRule);
+  if (!rule) return false;
+  if (rule === '*') return true;
+  if (rule.includes('/')) {
+    const parts = rule.split('/');
+    if (parts.length !== 2) return false;
+    const [cidrIp, prefixStr] = parts;
+    if (!/^\d{1,2}$/.test(prefixStr)) return false;
+    const prefix = Number(prefixStr);
+    return ipv4ToInt(cidrIp) !== null && Number.isInteger(prefix) && prefix >= 0 && prefix <= 32;
+  }
+  return net.isIP(rule) !== 0;
 }
 
 function ipv4ToInt(ip: string): number | null {
@@ -252,7 +333,10 @@ export function isIpAllowed(clientIp: string, allowedList?: string[]): boolean {
     if (rule === '*' || rule === normClient) return true;
 
     if (rule.includes('/')) {
-      const [cidrIp, prefixStr] = rule.split('/');
+      const parts = rule.split('/');
+      if (parts.length !== 2) continue;
+      const [cidrIp, prefixStr] = parts;
+      if (!/^\d{1,2}$/.test(prefixStr)) continue;
       const prefix = Number(prefixStr);
       const clientInt = ipv4ToInt(normClient);
       const netInt = ipv4ToInt(cidrIp);

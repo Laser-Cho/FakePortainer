@@ -129,6 +129,7 @@ export interface User {
   reauthVerifiedAt?: string;
   twoFactorEnabled?: boolean;
   twoFactorSecret?: string;
+  lastTotpStep?: number;
   allowedIps?: string[];
   nodePermissions?: Record<string, NodePermission>;
 }
