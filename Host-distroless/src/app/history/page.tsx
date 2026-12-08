@@ -11,7 +11,7 @@ import IdleTimeoutGuard from '../../components/IdleTimeoutGuard';
 import NodePermissionsModal from '../../components/NodePermissionsModal';
 import { AgentConfig, HistoryLogItem, NodePermission, SystemLogItem, UserProfile } from '../../lib/types';
 import { summarizeNodePermissions } from '../../lib/permissions';
-import { checkAgentHealth } from '../../lib/api';
+import { checkAgentHealthInfo } from '../../lib/api';
 import {
   RefreshCw,
   Search,
@@ -33,6 +33,7 @@ import {
   Archive,
   Network,
   SlidersHorizontal,
+  Tag,
 } from 'lucide-react';
 
 export default function HistoryPage() {
@@ -71,6 +72,11 @@ export default function HistoryPage() {
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
   const [appTitle, setAppTitle] = useState<string>('DockWatch');
+  const [showVersions, setShowVersions] = useState<boolean>(true);
+  const [isTogglingVersions, setIsTogglingVersions] = useState(false);
+  const [hostVersion, setHostVersion] = useState<string | null>(null);
+  const [hostBuiltAt, setHostBuiltAt] = useState<string | null>(null);
+  const [hostVariant, setHostVariant] = useState<string | null>(null);
   const agentsRef = useRef<AgentConfig[]>([]);
 
   useEffect(() => {
@@ -85,6 +91,10 @@ export default function HistoryPage() {
           setAppTitle(data.appTitle);
           document.title = `${data.appTitle} - History & Logs`;
         }
+        if (typeof data.showVersions === 'boolean') setShowVersions(data.showVersions);
+        setHostVersion(data.hostVersion || null);
+        setHostBuiltAt(data.hostBuiltAt || null);
+        setHostVariant(data.hostVariant || null);
       })
       .catch(() => {});
   }, []);
@@ -139,17 +149,35 @@ export default function HistoryPage() {
     const results = await Promise.all(
       targets.map(async (ag) => ({
         url: ag.url,
-        isOnline: await checkAgentHealth(ag),
+        health: await checkAgentHealthInfo(ag),
       }))
     );
-    const statusMap = new Map(results.map((r) => [r.url, r.isOnline]));
+    const statusMap = new Map(results.map((r) => [r.url, r.health]));
 
     setAgents((latest) => {
       let changed = false;
       const next = latest.map((item) => {
-        const nextOnline = statusMap.has(item.url) ? statusMap.get(item.url)! : item.isOnline;
-        if (nextOnline !== item.isOnline) changed = true;
-        return { ...item, isOnline: nextOnline };
+        const info = statusMap.get(item.url);
+        if (!info) return item;
+        const nextOnline = info.isOnline;
+        const nextVersion = info.isOnline ? info.version : undefined;
+        const nextBuiltAt = info.isOnline ? info.builtAt : undefined;
+        const nextVariant = info.isOnline ? info.variant : undefined;
+        if (
+          nextOnline !== item.isOnline ||
+          nextVersion !== item.version ||
+          nextBuiltAt !== item.builtAt ||
+          nextVariant !== item.variant
+        ) {
+          changed = true;
+        }
+        return {
+          ...item,
+          isOnline: nextOnline,
+          version: nextVersion,
+          builtAt: nextBuiltAt,
+          variant: nextVariant,
+        };
       });
       return changed ? next : latest;
     });
@@ -262,6 +290,38 @@ export default function HistoryPage() {
       await fetch('/api/auth/logout', { method: 'POST' });
     } catch {}
     window.location.href = '/';
+  };
+
+  const handleToggleShowVersions = async () => {
+    if (isTogglingVersions) return;
+    setIsTogglingVersions(true);
+    try {
+      const nextVal = !showVersions;
+      const res = await fetch('/api/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ showVersions: nextVal }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setShowVersions(data.showVersions);
+        setHostVersion(data.hostVersion || null);
+        setHostBuiltAt(data.hostBuiltAt || null);
+        setHostVariant(data.hostVariant || null);
+        void runHealthChecks();
+        fetchSystemLogs();
+        showNotification(
+          'success',
+          `Host/Agent 버전 표기 기능이 ${data.showVersions ? '활성화(ON)' : '비활성화(OFF)'} 되었습니다.`
+        );
+      } else {
+        showNotification('error', data.error || '버전 표기 설정 변경 실패');
+      }
+    } catch (e: any) {
+      showNotification('error', e.message || '버전 표기 설정 변경 오류');
+    } finally {
+      setIsTogglingVersions(false);
+    }
   };
 
   const handlePeriodicLogReview = async () => {
@@ -600,6 +660,10 @@ export default function HistoryPage() {
 
       <Navbar
         appTitle={appTitle}
+        showVersions={showVersions}
+        hostVersion={hostVersion}
+        hostBuiltAt={hostBuiltAt}
+        hostVariant={hostVariant}
         agents={agents}
         selectedAgentId={selectedAgentId}
         onSelectAgent={setSelectedAgentId}
@@ -628,6 +692,7 @@ export default function HistoryPage() {
             window.location.href = '/';
           }}
           currentUserRole={currentUserRole}
+          showVersions={showVersions}
         />
 
         <main className="flex-1 min-w-0 p-4 sm:p-6 md:p-8">
@@ -655,8 +720,18 @@ export default function HistoryPage() {
                 <Activity className="w-6 h-6" />
               </div>
               <div>
-                <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-100">
-                  사용자 작업 내역 & 시스템 보안 로그
+                <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-100 flex flex-wrap items-center gap-2">
+                  <span>사용자 작업 내역 &amp; 시스템 보안 로그</span>
+                  {showVersions && hostVersion && (
+                    <span
+                      className="text-[10px] font-mono font-semibold text-slate-400 bg-slate-800/80 border border-slate-700/70 px-2 py-0.5 rounded"
+                      title={`Host 이미지 빌드: ${hostBuiltAt ? new Date(hostBuiltAt).toLocaleString() : '-'}${
+                        hostVariant ? ` (${hostVariant})` : ''
+                      }`}
+                    >
+                      Host {hostVersion}
+                    </span>
+                  )}
                 </h1>
                 <p className="text-xs text-slate-400">
                   무결성 해시 체인 기반 감사 로그 추적, 정기 점검 리포트, 암호화 백업 및 계정 보안 통제
@@ -667,6 +742,19 @@ export default function HistoryPage() {
             <div className="flex flex-wrap items-center gap-2">
               {currentUserRole === 'admin' && (
                 <>
+                  <button
+                    onClick={handleToggleShowVersions}
+                    disabled={isTogglingVersions}
+                    title="대시보드 상단 바, 사이드바 및 Agent Nodes 화면의 Host/Agent 버전 표기 ON/OFF 전환"
+                    className={`flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition ${
+                      showVersions
+                        ? 'bg-cyan-950/70 hover:bg-cyan-900/70 border-cyan-700/70 text-cyan-200'
+                        : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-400'
+                    }`}
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>버전 표기: {showVersions ? 'ON' : 'OFF'}</span>
+                  </button>
                   <button
                     onClick={handlePeriodicLogReview}
                     className="flex items-center space-x-1.5 bg-indigo-950/70 hover:bg-indigo-900/70 border border-indigo-700/70 text-indigo-200 px-3 py-2 rounded-xl text-xs font-semibold transition"

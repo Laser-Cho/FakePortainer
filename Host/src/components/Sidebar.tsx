@@ -13,6 +13,7 @@ interface SidebarProps {
   onOpenAddAgent: () => void;
   onOpenServerLogs?: (agent: AgentConfig) => void;
   currentUserRole?: string | null;
+  showVersions?: boolean;
 }
 
 export default function Sidebar({
@@ -22,6 +23,7 @@ export default function Sidebar({
   onOpenAddAgent,
   onOpenServerLogs,
   currentUserRole,
+  showVersions = true,
 }: SidebarProps) {
   const pathname = usePathname();
   const onlineCount = agents.filter((a) => a.isOnline).length;
@@ -145,7 +147,19 @@ export default function Sidebar({
                             </span>
                           )}
                         </div>
-                        <span className="text-[10px] font-mono text-slate-400 truncate">{ag.url}</span>
+                        <div className="flex items-center justify-between space-x-1">
+                          <span className="text-[10px] font-mono text-slate-400 truncate">{ag.url}</span>
+                          {showVersions && ag.isOnline && ag.version && (
+                            <span
+                              className="text-[9px] font-mono text-slate-500 shrink-0"
+                              title={`Agent ${ag.version}${ag.variant ? ` (${ag.variant})` : ''}${
+                                ag.builtAt ? ` · 빌드: ${new Date(ag.builtAt).toLocaleString()}` : ''
+                              }`}
+                            >
+                              {ag.version}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </button>
 

@@ -5,6 +5,9 @@ COPY package*.json ./
 RUN npm config set strict-ssl false && npm install --strict-ssl=false --production
 COPY . .
 
+ARG BUILD_VERSION=""
+RUN node -e 'const fs=require("fs");const now=new Date();const kst=new Date(now.getTime()+9*3600000);const p=n=>String(n).padStart(2,"0");const v=process.env.BUILD_VERSION||("v"+kst.getUTCFullYear()+"."+p(kst.getUTCMonth()+1)+"."+p(kst.getUTCDate())+"-"+p(kst.getUTCHours())+p(kst.getUTCMinutes()));fs.writeFileSync("/app/build-info.json",JSON.stringify({version:v,builtAt:now.toISOString(),variant:"distroless"})+"\n");'
+
 FROM gcr.io/distroless/nodejs20-debian11
 WORKDIR /app
 COPY --from=builder /app ./

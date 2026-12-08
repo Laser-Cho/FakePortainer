@@ -9,7 +9,7 @@ import TwoFactorModal from '../../components/TwoFactorModal';
 import IdleTimeoutGuard from '../../components/IdleTimeoutGuard';
 import HtopPanel from '../../components/HtopPanel';
 import { AgentConfig } from '../../lib/types';
-import { checkAgentHealth } from '../../lib/api';
+import { checkAgentHealthInfo } from '../../lib/api';
 import { Activity, Lock } from 'lucide-react';
 
 export default function HtopPage() {
@@ -25,6 +25,10 @@ export default function HtopPage() {
   const [isPasswordChangeOpen, setIsPasswordChangeOpen] = useState(false);
   const [isTwoFactorOpen, setIsTwoFactorOpen] = useState(false);
   const [appTitle, setAppTitle] = useState<string>('DockWatch');
+  const [showVersions, setShowVersions] = useState<boolean>(true);
+  const [hostVersion, setHostVersion] = useState<string | null>(null);
+  const [hostBuiltAt, setHostBuiltAt] = useState<string | null>(null);
+  const [hostVariant, setHostVariant] = useState<string | null>(null);
   const agentsRef = useRef<AgentConfig[]>([]);
 
   useEffect(() => {
@@ -39,6 +43,10 @@ export default function HtopPage() {
           setAppTitle(data.appTitle);
           document.title = `${data.appTitle} - Server Htop`;
         }
+        if (typeof data.showVersions === 'boolean') setShowVersions(data.showVersions);
+        setHostVersion(data.hostVersion || null);
+        setHostBuiltAt(data.hostBuiltAt || null);
+        setHostVariant(data.hostVariant || null);
       })
       .catch(() => {});
   }, []);
@@ -76,17 +84,35 @@ export default function HtopPage() {
     const results = await Promise.all(
       targets.map(async (ag) => ({
         url: ag.url,
-        isOnline: await checkAgentHealth(ag),
+        health: await checkAgentHealthInfo(ag),
       }))
     );
-    const statusMap = new Map(results.map((r) => [r.url, r.isOnline]));
+    const statusMap = new Map(results.map((r) => [r.url, r.health]));
 
     setAgents((latest) => {
       let changed = false;
       const next = latest.map((item) => {
-        const nextOnline = statusMap.has(item.url) ? statusMap.get(item.url)! : item.isOnline;
-        if (nextOnline !== item.isOnline) changed = true;
-        return { ...item, isOnline: nextOnline };
+        const info = statusMap.get(item.url);
+        if (!info) return item;
+        const nextOnline = info.isOnline;
+        const nextVersion = info.isOnline ? info.version : undefined;
+        const nextBuiltAt = info.isOnline ? info.builtAt : undefined;
+        const nextVariant = info.isOnline ? info.variant : undefined;
+        if (
+          nextOnline !== item.isOnline ||
+          nextVersion !== item.version ||
+          nextBuiltAt !== item.builtAt ||
+          nextVariant !== item.variant
+        ) {
+          changed = true;
+        }
+        return {
+          ...item,
+          isOnline: nextOnline,
+          version: nextVersion,
+          builtAt: nextBuiltAt,
+          variant: nextVariant,
+        };
       });
       return changed ? next : latest;
     });
@@ -157,6 +183,10 @@ export default function HtopPage() {
 
       <Navbar
         appTitle={appTitle}
+        showVersions={showVersions}
+        hostVersion={hostVersion}
+        hostBuiltAt={hostBuiltAt}
+        hostVariant={hostVariant}
         agents={agents}
         selectedAgentId={selectedAgentId}
         onSelectAgent={setSelectedAgentId}
@@ -188,6 +218,7 @@ export default function HtopPage() {
             window.location.href = '/';
           }}
           currentUserRole={currentUserRole}
+          showVersions={showVersions}
         />
 
         <main className="flex-1 p-6 overflow-y-auto">

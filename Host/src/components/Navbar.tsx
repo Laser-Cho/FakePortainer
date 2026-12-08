@@ -19,6 +19,10 @@ interface NavbarProps {
   onOpenChangePassword?: () => void;
   onOpenTwoFactor?: () => void;
   appTitle?: string;
+  hostVersion?: string | null;
+  hostBuiltAt?: string | null;
+  hostVariant?: string | null;
+  showVersions?: boolean;
 }
 
 export default function Navbar({
@@ -36,6 +40,10 @@ export default function Navbar({
   onOpenChangePassword,
   onOpenTwoFactor,
   appTitle = 'DockWatch',
+  hostVersion,
+  hostBuiltAt,
+  hostVariant,
+  showVersions = true,
 }: NavbarProps) {
   const selectedAgent = agents.find((a) => a.id === selectedAgentId);
 
@@ -51,6 +59,16 @@ export default function Navbar({
             <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded bg-blue-900/50 text-blue-300 border border-blue-700/50">
               Control Plane
             </span>
+            {isAuthenticated && showVersions && hostVersion && (
+              <span
+                className="ml-1.5 text-[10px] font-mono text-slate-400 bg-slate-800/80 border border-slate-700/70 px-1.5 py-0.5 rounded"
+                title={`Host 이미지 버전: ${hostVersion}${hostVariant ? ` (${hostVariant})` : ''}${
+                  hostBuiltAt ? ` · 빌드: ${new Date(hostBuiltAt).toLocaleString()}` : ''
+                }`}
+              >
+                {hostVersion}
+              </span>
+            )}
           </div>
         </div>
 
@@ -82,7 +100,10 @@ export default function Navbar({
             {selectedAgent && (
               <span className="flex items-center text-xs ml-1">
                 {selectedAgent.isOnline ? (
-                  <span className="flex items-center text-emerald-400 font-medium">
+                  <span
+                    className="flex items-center text-emerald-400 font-medium"
+                    title={showVersions && selectedAgent.version ? `Agent ${selectedAgent.version}` : undefined}
+                  >
                     <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Online
                   </span>
                 ) : (

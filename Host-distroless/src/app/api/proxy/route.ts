@@ -3,6 +3,7 @@ import { getSessionUser } from '../../../lib/server/session';
 import { addSystemLog, getClientIp } from '../../../lib/server/systemLogStore';
 import { getWatchListAgents } from '../../../lib/server/agentStore';
 import { getEffectiveNodePermission } from '../../../lib/permissions';
+import { getAppSettings } from '../../../lib/server/settingsStore';
 
 const ALLOWED_ENDPOINT_PATTERNS = [
   /^\/health$/,
@@ -143,6 +144,12 @@ export async function POST(request: Request) {
       } else {
         const text = await res.text().catch(() => '');
         data = { rawText: text };
+      }
+
+      if (cleanEndpoint === '/health' && data && typeof data === 'object' && !getAppSettings().showVersions) {
+        delete data.version;
+        delete data.builtAt;
+        delete data.variant;
       }
 
       return NextResponse.json(data, { status: res.status });

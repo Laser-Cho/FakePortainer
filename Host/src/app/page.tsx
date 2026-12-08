@@ -24,7 +24,7 @@ import {
   pruneImages,
   fetchVolumes,
   deleteVolume,
-  checkAgentHealth,
+  checkAgentHealthInfo,
 } from '../lib/api';
 import { Server, Box, Layers, PlayCircle, StopCircle, RefreshCw, ShieldAlert, Trash2, PlusCircle, HardDrive, BellRing, X, Activity } from 'lucide-react';
 
@@ -67,6 +67,10 @@ export default function Home() {
 
   // Config / App Title State
   const [appTitle, setAppTitle] = useState<string>('DockWatch');
+  const [showVersions, setShowVersions] = useState<boolean>(true);
+  const [hostVersion, setHostVersion] = useState<string | null>(null);
+  const [hostBuiltAt, setHostBuiltAt] = useState<string | null>(null);
+  const [hostVariant, setHostVariant] = useState<string | null>(null);
   const [hasCheckedHealth, setHasCheckedHealth] = useState(false);
   const agentsRef = useRef<AgentConfig[]>([]);
 
@@ -82,6 +86,10 @@ export default function Home() {
           setAppTitle(data.appTitle);
           document.title = `${data.appTitle} - Control Plane`;
         }
+        if (typeof data.showVersions === 'boolean') setShowVersions(data.showVersions);
+        setHostVersion(data.hostVersion || null);
+        setHostBuiltAt(data.hostBuiltAt || null);
+        setHostVariant(data.hostVariant || null);
       })
       .catch(() => {});
   }, []);
@@ -96,17 +104,35 @@ export default function Home() {
     const results = await Promise.all(
       targets.map(async (ag) => ({
         url: ag.url,
-        isOnline: await checkAgentHealth(ag),
+        health: await checkAgentHealthInfo(ag),
       }))
     );
-    const statusMap = new Map(results.map((r) => [r.url, r.isOnline]));
+    const statusMap = new Map(results.map((r) => [r.url, r.health]));
 
     setAgents((latest) => {
       let changed = false;
       const next = latest.map((item) => {
-        const nextOnline = statusMap.has(item.url) ? statusMap.get(item.url)! : item.isOnline;
-        if (nextOnline !== item.isOnline) changed = true;
-        return { ...item, isOnline: nextOnline };
+        const info = statusMap.get(item.url);
+        if (!info) return item;
+        const nextOnline = info.isOnline;
+        const nextVersion = info.isOnline ? info.version : undefined;
+        const nextBuiltAt = info.isOnline ? info.builtAt : undefined;
+        const nextVariant = info.isOnline ? info.variant : undefined;
+        if (
+          nextOnline !== item.isOnline ||
+          nextVersion !== item.version ||
+          nextBuiltAt !== item.builtAt ||
+          nextVariant !== item.variant
+        ) {
+          changed = true;
+        }
+        return {
+          ...item,
+          isOnline: nextOnline,
+          version: nextVersion,
+          builtAt: nextBuiltAt,
+          variant: nextVariant,
+        };
       });
       return changed ? next : latest;
     });
@@ -897,6 +923,10 @@ export default function Home() {
 
       <Navbar
         appTitle={appTitle}
+        showVersions={showVersions}
+        hostVersion={hostVersion}
+        hostBuiltAt={hostBuiltAt}
+        hostVariant={hostVariant}
         agents={agents}
         selectedAgentId={selectedAgentId}
         onSelectAgent={setSelectedAgentId}
@@ -920,6 +950,7 @@ export default function Home() {
           onOpenAddAgent={() => setIsAddAgentOpen(true)}
           onOpenServerLogs={(ag) => setServerLogAgent(ag)}
           currentUserRole={currentUserRole}
+          showVersions={showVersions}
         />
 
         <main className="flex-1 min-w-0 p-4 sm:p-6 md:p-8">
@@ -1186,6 +1217,25 @@ export default function Home() {
                             <span className="text-[10px] bg-rose-950 text-rose-300 border border-rose-800 px-2 py-0.5 rounded">
                               Offline
                             </span>
+                          )}
+                          {showVersions && ag.isOnline && (
+                            ag.version ? (
+                              <span
+                                className="text-[10px] font-mono bg-slate-800 text-cyan-300 border border-slate-700 px-2 py-0.5 rounded"
+                                title={`Agent 버전: ${ag.version}${ag.variant ? ` (${ag.variant})` : ''}${
+                                  ag.builtAt ? ` · 빌드: ${new Date(ag.builtAt).toLocaleString()}` : ''
+                                }`}
+                              >
+                                {ag.version}
+                              </span>
+                            ) : (
+                              <span
+                                className="text-[10px] font-mono bg-slate-900 text-slate-500 border border-slate-800 px-2 py-0.5 rounded"
+                                title="버전 정보 미지원 구버전 에이전트"
+                              >
+                                legacy
+                              </span>
+                            )
                           )}
                           {currentUserRole === 'admin' ? (
                             <span className="text-[10px] bg-amber-950/70 text-amber-300 border border-amber-800/70 px-2 py-0.5 rounded">

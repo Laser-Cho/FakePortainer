@@ -7,6 +7,9 @@ export interface AgentConfig {
   token?: string;
   hasToken?: boolean;
   isOnline?: boolean;
+  version?: string;
+  builtAt?: string | null;
+  variant?: string;
   permission?: NodePermission;
 }
 

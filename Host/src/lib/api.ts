@@ -19,7 +19,14 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
   }
 }
 
-export async function checkAgentHealth(agent: AgentConfig): Promise<boolean> {
+export interface AgentHealthResult {
+  isOnline: boolean;
+  version?: string;
+  builtAt?: string | null;
+  variant?: string;
+}
+
+export async function checkAgentHealthInfo(agent: AgentConfig): Promise<AgentHealthResult> {
   try {
     const res = await fetchWithTimeout(
       '/api/proxy',
@@ -38,13 +45,26 @@ export async function checkAgentHealth(agent: AgentConfig): Promise<boolean> {
       5000
     );
     if (!res.ok) {
-      return false;
+      return { isOnline: false };
     }
     const data = await res.json();
-    return data.status === 'ok';
+    if (data.status !== 'ok') {
+      return { isOnline: false };
+    }
+    return {
+      isOnline: true,
+      version: typeof data.version === 'string' ? data.version : undefined,
+      builtAt: data.builtAt ?? null,
+      variant: typeof data.variant === 'string' ? data.variant : undefined,
+    };
   } catch {
-    return false;
+    return { isOnline: false };
   }
+}
+
+export async function checkAgentHealth(agent: AgentConfig): Promise<boolean> {
+  const res = await checkAgentHealthInfo(agent);
+  return res.isOnline;
 }
 
 export async function fetchContainers(agent: AgentConfig): Promise<ContainerInfo[]> {

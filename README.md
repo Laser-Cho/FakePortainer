@@ -36,7 +36,7 @@ flowchart LR
 ## 🚀 2. 핵심 기능
 
 ### 1) 멀티 노드 통합 관제 (`All Nodes Cluster Overview`)
-- 좌측 사이드바([`Sidebar.tsx`](./Host/src/components/Sidebar.tsx))와 상단 네비게이션에서 등록된 모든 에이전트 머신의 실시간 온라인/오프라인 상태를 확인하고 1-클릭으로 노드를 전환합니다.
+- 좌측 사이드바([`Sidebar.tsx`](./Host/src/components/Sidebar.tsx))와 상단 네비게이션에서 등록된 모든 에이전트 머신의 실시간 온라인/오프라인 상태 및 **이미지 빌드 시각 기반 버전(`vYYYY.MM.DD-HHmm`)**을 확인하고 1-클릭으로 노드를 전환합니다(로그인된 상단 바와 관리자 페이지에서는 Host 이미지 빌드 버전도 함께 표시되며, 관리자는 `/history`에서 버전 표기를 ON/OFF 토글할 수 있습니다).
 - `All Nodes Cluster` 모드에서 온라인 상태인 모든 에이전트의 컨테이너·이미지·볼륨 정보를 병렬(`Promise.all`)로 수집해 한 화면에서 통합 조회 및 제어합니다.
 - Host 백엔드 프록시(`POST /api/proxy`)를 경유하므로 외부망·모바일·사설 IP 대역 등 네트워크 환경과 무관하게 안전하게 에이전트와 통신합니다.
 
@@ -203,13 +203,13 @@ docker build -t lasercho/dockwatch-agent-distroless:latest ./Agent-distroless
 | **프록시/WS** | `POST /api/proxy`<br>`POST /api/ws-token` | 등록 Agent 중계 프록시, 컨테이너별 5분 단기 WebSocket JWT 발급 |
 | **노드/클러스터** | `GET/POST/DELETE /api/agents`<br>`GET /api/cluster/containers` | 에이전트 노드 목록 관리(등록·삭제는 `admin` 전용, 조회는 노드별 권한 반영), 전 서버 컨테이너 상태 통합 API |
 | **감사/백업** | `GET/POST /api/history`<br>`GET/POST /api/system-logs`<br>`POST /api/system-logs/review`<br>`GET /api/backup` | 작업 이력 조회/CSV/무결성 검증, 보안 로그 조회/검증, 정기점검 리포트, `.dwbackup` 다운로드 |
-| **사용자/설정** | `GET/PATCH/DELETE /api/users`<br>`GET /api/config` | 관리자 전용 계정 관리(역할·노드별 권한·잠금해제·허용IP·2FA초기화·삭제), 타이틀/유휴시간 설정 조회 |
+| **사용자/설정** | `GET/PATCH/DELETE /api/users`<br>`GET/PATCH /api/config` | 관리자 전용 계정 관리(역할·노드별 권한·잠금해제·허용IP·2FA초기화·삭제), 타이틀/유휴시간/Host 빌드 버전 조회 및 버전 표기 ON/OFF 설정(`/app/data/settings.json`) |
 
 ### Agent Node API (`:9000`)
 
 | 메서드 & 경로 | 설명 |
 | :--- | :--- |
-| `GET /health` | 에이전트 상태 확인 (공개 헬스 체크) |
+| `GET /health` | 에이전트 상태 및 이미지 빌드 버전(`version`, `builtAt`, `variant`) 확인 (공개 헬스 체크) |
 | `GET /api/containers` | 전체 컨테이너, Compose 출처, 네트워크/IP, 마운트 볼륨 목록 조회 |
 | `POST /api/containers/:id/(start\|stop\|restart)` | 컨테이너 시작 · 중지 · 재시작 |
 | `DELETE /api/containers/:id?force=true&v=true` | 컨테이너 삭제 및 선택적 연관 볼륨 동시 삭제 |
