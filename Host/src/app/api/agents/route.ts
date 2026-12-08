@@ -11,6 +11,12 @@ import { removeNodePermissionsByUrls } from '../../../lib/server/userStore';
 
 export const dynamic = 'force-dynamic';
 
+function sortAgentsByName<T extends { name: string }>(list: T[]): T[] {
+  return [...list].sort((a, b) =>
+    a.name.localeCompare(b.name, 'ko', { numeric: true, sensitivity: 'base' })
+  );
+}
+
 export async function GET(request: Request) {
   const { session, user } = getSessionUser(request, {
     isBackgroundPoll: request.headers.get('x-background-poll') === 'true',
@@ -19,12 +25,14 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const agents = getSafeWatchListAgents()
-    .map((ag) => ({
-      ...ag,
-      permission: getEffectiveNodePermission(user.role, user.nodePermissions, ag.url),
-    }))
-    .filter((ag) => ag.permission !== 'none');
+  const agents = sortAgentsByName(
+    getSafeWatchListAgents()
+      .map((ag) => ({
+        ...ag,
+        permission: getEffectiveNodePermission(user.role, user.nodePermissions, ag.url),
+      }))
+      .filter((ag) => ag.permission !== 'none')
+  );
 
   return NextResponse.json({ agents }, { headers: { 'Cache-Control': 'no-store, max-age=0' } });
 }
@@ -112,10 +120,12 @@ export async function POST(request: Request) {
       });
     }
 
-    const agents = getSafeWatchListAgents().map((ag) => ({
-      ...ag,
-      permission: getEffectiveNodePermission(user.role, user.nodePermissions, ag.url),
-    }));
+    const agents = sortAgentsByName(
+      getSafeWatchListAgents().map((ag) => ({
+        ...ag,
+        permission: getEffectiveNodePermission(user.role, user.nodePermissions, ag.url),
+      }))
+    );
     return NextResponse.json({ agents, success: true }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err: any) {
     console.error('[WatchList API POST Error]', err);
@@ -212,10 +222,12 @@ export async function DELETE(request: Request) {
       detail: `에이전트 노드 등록 해제: ${url || id} (IP: ${clientIp})`,
     });
 
-    const agents = getSafeWatchListAgents().map((ag) => ({
-      ...ag,
-      permission: getEffectiveNodePermission(user.role, user.nodePermissions, ag.url),
-    }));
+    const agents = sortAgentsByName(
+      getSafeWatchListAgents().map((ag) => ({
+        ...ag,
+        permission: getEffectiveNodePermission(user.role, user.nodePermissions, ag.url),
+      }))
+    );
     return NextResponse.json({ agents, success: true }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err: any) {
     console.error('[WatchList API DELETE Error]', err);

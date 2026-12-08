@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { AgentConfig } from '../lib/types';
@@ -26,6 +26,13 @@ export default function Sidebar({
   showVersions = true,
 }: SidebarProps) {
   const pathname = usePathname();
+  const sortedAgents = useMemo(
+    () =>
+      [...agents].sort((a, b) =>
+        a.name.localeCompare(b.name, 'ko', { numeric: true, sensitivity: 'base' })
+      ),
+    [agents]
+  );
   const onlineCount = agents.filter((a) => a.isOnline).length;
   const isHistoryActive = pathname === '/history';
   const isVolumesActive = pathname === '/volumes';
@@ -105,12 +112,12 @@ export default function Sidebar({
           </div>
 
           <div className="space-y-1">
-            {agents.length === 0 ? (
+            {sortedAgents.length === 0 ? (
               <p className="text-xs text-slate-500 italic px-2 py-2">
                 {currentUserRole === 'admin' ? 'No nodes registered' : '접근 가능한 노드 없음'}
               </p>
             ) : (
-              agents.map((ag) => {
+              sortedAgents.map((ag) => {
                 const isSelected = !isHistoryActive && selectedAgentId === ag.id;
                 return (
                   <div

@@ -30,7 +30,7 @@ import { Server, Box, Layers, PlayCircle, StopCircle, RefreshCw, ShieldAlert, Tr
 
 export default function Home() {
   const [agents, setAgents] = useState<AgentConfig[]>([]);
-  const [selectedAgentId, setSelectedAgentId] = useState<string>('');
+  const [selectedAgentId, setSelectedAgentId] = useState<string>('all');
 
   const [activeTab, setActiveTab] = useState<'containers' | 'images' | 'volumes' | 'htop' | 'agents'>('containers');
   const [htopRefreshKey, setHtopRefreshKey] = useState(0);
@@ -148,10 +148,12 @@ export default function Home() {
         setHasCheckedHealth(false);
         setAgents(watchList);
         if (watchList.length > 0) {
-          setSelectedAgentId((prev) => (prev && watchList.some((a) => a.id === prev) ? prev : watchList[0].id));
+          setSelectedAgentId((prev) =>
+            prev === 'all' || (prev && watchList.some((a) => a.id === prev)) ? prev : 'all'
+          );
           void runHealthChecks(watchList);
         } else {
-          setSelectedAgentId('');
+          setSelectedAgentId('all');
           setHasCheckedHealth(true);
         }
       }
@@ -579,7 +581,7 @@ export default function Home() {
         const updatedList: AgentConfig[] = data.agents || [];
         setAgents(updatedList);
         if (selectedAgentId === id) {
-          setSelectedAgentId(updatedList.length > 0 ? updatedList[0].id : '');
+          setSelectedAgentId('all');
         }
         void runHealthChecks(updatedList);
 
@@ -1127,42 +1129,49 @@ export default function Home() {
             </button>
           </div>
 
-          {activeTab === 'containers' && (
-            <ContainerTable
-              containers={containers}
-              allVolumes={volumes}
-              isLoading={isLoading}
-              onControl={handleControlContainer}
-              onOpenLogs={setSelectedLogContainer}
-              currentUserRole={currentUserRole}
-              canModifyNode={canModifyAgent}
-            />
-          )}
+          {(() => {
+            const isTableLoading = isLoading || (selectedAgentId === 'all' && agents.length > 0 && !hasCheckedHealth);
+            return (
+              <>
+                {activeTab === 'containers' && (
+                  <ContainerTable
+                    containers={containers}
+                    allVolumes={volumes}
+                    isLoading={isTableLoading}
+                    onControl={handleControlContainer}
+                    onOpenLogs={setSelectedLogContainer}
+                    currentUserRole={currentUserRole}
+                    canModifyNode={canModifyAgent}
+                  />
+                )}
 
-          {activeTab === 'images' && (
-            <ImageTable
-              images={images}
-              isLoading={isLoading}
-              onPrune={handlePruneImages}
-              currentUserRole={currentUserRole}
-              canPrune={
-                selectedAgentId === 'all'
-                  ? agents.some((a) => a.isOnline && canModifyAgent(a.url))
-                  : !!selectedAgent && canModifyAgent(selectedAgent.url)
-              }
-            />
-          )}
+                {activeTab === 'images' && (
+                  <ImageTable
+                    images={images}
+                    isLoading={isTableLoading}
+                    onPrune={handlePruneImages}
+                    currentUserRole={currentUserRole}
+                    canPrune={
+                      selectedAgentId === 'all'
+                        ? agents.some((a) => a.isOnline && canModifyAgent(a.url))
+                        : !!selectedAgent && canModifyAgent(selectedAgent.url)
+                    }
+                  />
+                )}
 
-          {activeTab === 'volumes' && (
-            <VolumeTable
-              volumes={volumes}
-              agents={agents}
-              isLoading={isLoading}
-              onDeleteVolume={(vol, ag) => setDeleteVolumeTarget({ volume: vol, agent: ag })}
-              currentUserRole={currentUserRole}
-              canModifyNode={canModifyAgent}
-            />
-          )}
+                {activeTab === 'volumes' && (
+                  <VolumeTable
+                    volumes={volumes}
+                    agents={agents}
+                    isLoading={isTableLoading}
+                    onDeleteVolume={(vol, ag) => setDeleteVolumeTarget({ volume: vol, agent: ag })}
+                    currentUserRole={currentUserRole}
+                    canModifyNode={canModifyAgent}
+                  />
+                )}
+              </>
+            );
+          })()}
 
           {activeTab === 'htop' && (
             <HtopPanel
