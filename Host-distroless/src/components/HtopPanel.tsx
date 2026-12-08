@@ -2,20 +2,25 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { AgentConfig } from '../lib/types';
-import { Activity, AlertCircle, HardDrive, RefreshCw, Server } from 'lucide-react';
+import { Activity, AlertCircle, AlertTriangle, HardDrive, RefreshCw, Server } from 'lucide-react';
 
 interface ProcessInfo {
   pid: number;
   name: string;
   cpu: number;
   mem: number;
+  memRssBytes?: number;
   user: string;
   state: string;
 }
 
 interface SystemRes {
-  cpu: { load: number; user: number; sys: number };
+  scope?: 'host' | 'container';
+  procSource?: string;
+  cpu: { load: number; user: number; sys: number; cores?: number };
   mem: { total: number; used: number; free: number };
+  loadAvg?: number[];
+  uptimeSec?: number;
   processes: ProcessInfo[];
 }
 
@@ -188,6 +193,11 @@ export default function HtopPanel({
             <span className="text-[11px] font-mono text-blue-300/70 hidden sm:inline">({agent.url})</span>
           </div>
           <span className="text-[11px] text-slate-500">5초 자동 갱신</span>
+          {sysData?.scope === 'host' && (
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-800/70">
+              Host Server{sysData.cpu?.cores ? ` · ${sysData.cpu.cores} Cores` : ''}
+            </span>
+          )}
           {isLoading && <RefreshCw className="w-4 h-4 text-slate-400 animate-spin" />}
         </div>
 
@@ -217,6 +227,20 @@ export default function HtopPanel({
         </div>
       </div>
 
+      {sysData?.scope === 'container' && (
+        <div className="bg-amber-950/50 border border-amber-800/80 text-amber-200 px-4 py-3 rounded-xl flex items-start space-x-2.5 text-xs">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-bold">현재 호스트 서버가 아닌 Agent 컨테이너 내부 프로세스만 조회되고 있습니다.</p>
+            <p className="text-amber-300/90">
+              실제 서버의 프로세스/CPU/메모리를 보려면 해당 서버의 Agent <code className="font-mono text-white">docker-compose.yml</code>에{' '}
+              <code className="font-mono text-white">pid: &quot;host&quot;</code> (또는 볼륨{' '}
+              <code className="font-mono text-white">/proc:/host/proc:ro</code>)를 추가하고 Agent 컨테이너를 재생성하세요.
+            </p>
+          </div>
+        </div>
+      )}
+
       {errorMsg && (
         <div className="bg-rose-950/40 border border-rose-900/50 text-rose-400 px-4 py-3 rounded-xl flex items-center space-x-2">
           <AlertCircle className="w-5 h-5 shrink-0" />
@@ -237,8 +261,13 @@ export default function HtopPanel({
                   user {(sysData.cpu?.user ?? 0).toFixed(1)}% · sys {(sysData.cpu?.sys ?? 0).toFixed(1)}%
                 </span>
               </div>
-              <div className="flex items-baseline space-x-2">
+              <div className="flex items-baseline justify-between space-x-2">
                 <span className="text-3xl font-bold text-slate-100">{cpuLoad.toFixed(1)}%</span>
+                {sysData.loadAvg && sysData.loadAvg.length >= 3 && (
+                  <span className="text-[11px] font-mono text-slate-400">
+                    Load Avg: {sysData.loadAvg.slice(0, 3).map((v) => v.toFixed(2)).join(' / ')}
+                  </span>
+                )}
               </div>
               <div className="w-full h-2 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
                 <div
@@ -286,11 +315,20 @@ export default function HtopPanel({
                     <tr key={`${proc.pid}-${idx}`} className="hover:bg-slate-800/30 transition">
                       <td className="px-4 py-2 text-slate-300 font-mono text-xs">{proc.pid}</td>
                       <td className="px-4 py-2 text-slate-400 text-xs">{proc.user}</td>
-                      <td className="px-4 py-2 font-medium text-slate-200 truncate max-w-[260px]" title={proc.name}>
+                      <td className="px-4 py-2 font-medium text-slate-200 truncate max-w-[340px]" title={proc.name}>
                         {proc.name}
                       </td>
                       <td className="px-4 py-2 font-mono text-xs text-emerald-400">{(proc.cpu ?? 0).toFixed(1)}%</td>
-                      <td className="px-4 py-2 font-mono text-xs text-purple-400">{(proc.mem ?? 0).toFixed(1)}%</td>
+                      <td
+                        className="px-4 py-2 font-mono text-xs text-purple-400"
+                        title={
+                          proc.memRssBytes
+                            ? `RSS: ${(proc.memRssBytes / 1024 / 1024).toFixed(1)} MB`
+                            : undefined
+                        }
+                      >
+                        {(proc.mem ?? 0).toFixed(1)}%
+                      </td>
                       <td className="px-4 py-2">
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 uppercase tracking-wide">
                           {proc.state || 'UNK'}

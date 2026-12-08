@@ -71,17 +71,25 @@ router.get('/logs', async (req, res) => {
   }
 });
 
+const fs = require('fs');
 const si = require('systeminformation');
+const { collectHostHtop } = require('../lib/hostHtop');
 
-// GET /api/system/htop - Fetch running processes and system resources
+// GET /api/system/htop - Fetch running processes and system resources from host /proc
 router.get('/htop', async (req, res) => {
   try {
+    if (fs.existsSync('/host/proc/stat') || fs.existsSync('/proc/stat')) {
+      const htopData = await collectHostHtop();
+      return res.json(htopData);
+    }
+
+    // Fallback for non-Linux development hosts
     const processes = await si.processes();
     const cpu = await si.currentLoad();
     const mem = await si.mem();
-    
-    // Sort logic will be handled by the frontend, but we can provide raw data
+
     res.json({
+      scope: 'host',
       cpu: {
         load: cpu.currentLoad,
         user: cpu.currentLoadUser,
@@ -92,14 +100,14 @@ router.get('/htop', async (req, res) => {
         used: mem.active,
         free: mem.available,
       },
-      processes: processes.list.map(p => ({
+      processes: processes.list.map((p) => ({
         pid: p.pid,
         name: p.name,
         cpu: p.cpu,
         mem: p.mem,
         user: p.user,
         state: p.state,
-      }))
+      })),
     });
   } catch (err) {
     res.status(500).json({ error: `Failed to fetch htop data: ${err.message}` });

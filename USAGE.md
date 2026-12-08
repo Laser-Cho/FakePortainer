@@ -49,8 +49,11 @@ docker push lasercho/dockwatch-host:latest
 ```bash
 docker run -d \
   --name dockwatch-agent \
+  --pid=host \
   -p 9000:9000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /proc:/host/proc:ro \
+  -v /etc/passwd:/host/etc/passwd:ro \
   -e PORT=9000 \
   -e AGENT_SECRET_TOKEN="1" \
   --restart always \
@@ -92,10 +95,13 @@ services:
     image: dockwatch-agent:latest
     container_name: dockwatch-agent
     restart: always
+    pid: "host"
     ports:
       - "9000:9000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - /proc:/host/proc:ro
+      - /etc/passwd:/host/etc/passwd:ro
     environment:
       - PORT=9000
       - AGENT_SECRET_TOKEN=1
@@ -152,10 +158,13 @@ services:
     image: dockwatch-agent:latest
     container_name: dockwatch-agent
     restart: always
+    pid: "host"
     ports:
       - "9000:9000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - /proc:/host/proc:ro
+      - /etc/passwd:/host/etc/passwd:ro
     environment:
       - PORT=9000
       - AGENT_SECRET_TOKEN=1

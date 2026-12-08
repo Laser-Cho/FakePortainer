@@ -8,6 +8,8 @@ services:
       - "9000:9000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - /proc:/host/proc:ro
+      - /etc/passwd:/host/etc/passwd:ro
     environment:
       - PORT=9000
       - AGENT_SECRET_TOKEN=1

@@ -59,8 +59,8 @@ flowchart LR
 
 ### 4) 호스트 머신 실시간 상황 조회 (`Server Status (htop)` 탭)
 - 좌측 `Agent Nodes`에서 노드를 선택한 뒤 메인 대시보드 중간 탭 바(`Containers` / `Images` / `Volumes` / `Server Status (htop)` / `Agent Nodes`)에서 바로 호스트 상태를 조회합니다(`/htop` 경로 직접 접속도 동일 지원).
-- Agent 컨테이너에 `pid: "host"` 설정을 적용해 컨테이너 내부가 아닌 **실제 호스트 머신**의 CPU 전체 사용률, 메모리 사용량, 실행 중인 프로세스 목록(PID, User, Command, CPU%, MEM%, State)을 5초 주기로 실시간 조회합니다.
-- 기본 **CPU 점유율 순** 정렬 및 **메모리 점유율 순** 전환 정렬(오름/내림차순 토글)을 지원합니다.
+- Agent가 외부 `ps` 명령 대신 Linux `/proc`를 직접 파싱하므로 **Alpine과 Distroless(무쉘) 이미지 모두**에서 실제 호스트 서버의 CPU 전체·코어·Load Avg, 메모리 사용량, 전체 호스트 프로세스(PID, User, Command, CPU%, MEM%, State)를 5초 주기로 동일하게 수집합니다.
+- 기본 **CPU 점유율 순** 정렬 및 **메모리 점유율 순** 전환 정렬(오름/내림차순 토글)을 지원하며, `pid: "host"`(또는 `/proc:/host/proc:ro`) 누락 시 대시보드에서 안내 배너를 표시합니다.
 
 ### 5) 전 서버 컨테이너 상태 통합 API (`GET /api/cluster/containers`)
 - 관제 대상 모든 서버의 온라인/오프라인 현황, 실행 중/중지된 컨테이너 수 요약 통계 및 전체 컨테이너 목록을 JSON으로 반환합니다.
@@ -133,7 +133,7 @@ docker compose up -d
    # docker-compose.yml에서 AGENT_SECRET_TOKEN을 고유한 비밀 키로 변경 권장
    docker compose up -d
    ```
-   - 호스트 `htop` 조회를 위해 `pid: "host"`와 Docker 제어를 위한 `/var/run/docker.sock:/var/run/docker.sock` 마운트가 필요합니다.
+   - 호스트 `htop` 조회를 위해 `pid: "host"`(또는 `/proc:/host/proc:ro`, `/etc/passwd:/host/etc/passwd:ro`)와 Docker 제어를 위한 `/var/run/docker.sock:/var/run/docker.sock` 마운트가 필요합니다.
 
 2. **중앙 제어 서버에 Host 배포** ([`Host/docker-compose.yml`](./Host/docker-compose.yml) 또는 [`Host-distroless/docker-compose.yml`](./Host-distroless/docker-compose.yml))
    ```bash
