@@ -36,6 +36,7 @@ export default function Sidebar({
   const onlineCount = agents.filter((a) => a.isOnline).length;
   const isHistoryActive = pathname === '/history';
   const isVolumesActive = pathname === '/volumes';
+  const isHtopActive = pathname === '/htop';
 
   return (
     <aside className="w-64 md:w-72 bg-slate-900/80 border-r border-slate-800 flex flex-col shrink-0 h-full overflow-hidden">
@@ -48,19 +49,19 @@ export default function Sidebar({
             <Link
               href="/"
               className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition ${
-                !isHistoryActive && !isVolumesActive && selectedAgentId === 'all'
+                !isHistoryActive && !isVolumesActive && !isHtopActive && selectedAgentId === 'all'
                   ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/25 border border-blue-500'
                   : 'text-slate-300 hover:bg-slate-800/80 border border-slate-800/50'
               }`}
               onClick={() => onSelectAgent('all')}
             >
               <div className="flex items-center space-x-2.5">
-                <Globe className={`w-4 h-4 ${!isHistoryActive && !isVolumesActive && selectedAgentId === 'all' ? 'text-white' : 'text-blue-400'}`} />
+                <Globe className={`w-4 h-4 ${!isHistoryActive && !isVolumesActive && !isHtopActive && selectedAgentId === 'all' ? 'text-white' : 'text-blue-400'}`} />
                 <span>All Nodes Cluster</span>
               </div>
               <span
                 className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                  !isHistoryActive && !isVolumesActive && selectedAgentId === 'all'
+                  !isHistoryActive && !isVolumesActive && !isHtopActive && selectedAgentId === 'all'
                     ? 'bg-blue-700 text-white'
                     : 'bg-slate-800 text-slate-400 border border-slate-700'
                 }`}
@@ -118,7 +119,7 @@ export default function Sidebar({
               </p>
             ) : (
               sortedAgents.map((ag) => {
-                const isSelected = !isHistoryActive && selectedAgentId === ag.id;
+                const isSelected = selectedAgentId === ag.id;
                 return (
                   <div
                     key={ag.id}

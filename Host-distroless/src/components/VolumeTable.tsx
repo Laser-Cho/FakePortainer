@@ -64,7 +64,7 @@ export default function VolumeTable({
         v.name.toLowerCase().includes(query) ||
         v.driver.toLowerCase().includes(query) ||
         (v.agentName && v.agentName.toLowerCase().includes(query)) ||
-        v.attachedContainers.some((c) => c.name.toLowerCase().includes(query))
+        (v.attachedContainers || []).some((c) => c.name.toLowerCase().includes(query))
       );
     });
   }, [volumes, searchQuery, nodeFilter, driverFilter, attachedFilter]);
@@ -206,11 +206,11 @@ export default function VolumeTable({
                         </span>
                       </td>
                       <td className="px-6 py-4">
-                        {vol.attachedContainers.length === 0 ? (
+                        {(vol.attachedContainers || []).length === 0 ? (
                           <span className="text-slate-500 italic text-[11px]">연결된 컨테이너 없음 (Unused)</span>
                         ) : (
                           <div className="flex flex-wrap gap-1.5">
-                            {vol.attachedContainers.map((ac) => (
+                            {(vol.attachedContainers || []).map((ac) => (
                               <span
                                 key={ac.id}
                                 className={`inline-flex items-center text-[11px] font-mono px-2 py-0.5 rounded-md border ${

@@ -34,6 +34,7 @@ export default function VolumesPage() {
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
   const [hasCheckedHealth, setHasCheckedHealth] = useState(false);
   const agentsRef = useRef<AgentConfig[]>([]);
+  const loadRequestIdRef = useRef(0);
 
   useEffect(() => {
     agentsRef.current = agents;
@@ -188,9 +189,11 @@ export default function VolumesPage() {
 
   const loadVolumes = useCallback(async () => {
     if (!authToken) return;
+    const reqId = ++loadRequestIdRef.current;
     const currentAgents = agentsRef.current;
     if (currentAgents.length === 0) {
       setVolumes([]);
+      setIsLoading(false);
       return;
     }
     setIsLoading(true);
@@ -200,11 +203,11 @@ export default function VolumesPage() {
       if (selectedAgentId === 'all') {
         const targetAgents = currentAgents.filter((a) => a.isOnline);
         if (targetAgents.length === 0) {
+          if (reqId !== loadRequestIdRef.current) return;
           if (hasCheckedHealth) {
             setErrorMsg('All registered agent nodes are currently offline.');
           }
           setVolumes([]);
-          setIsLoading(false);
           return;
         }
 
@@ -223,32 +226,36 @@ export default function VolumesPage() {
           })
         );
 
+        if (reqId !== loadRequestIdRef.current) return;
         setVolumes(volumeResults.flat());
       } else {
         const targetAgent = currentAgents.find((a) => a.id === selectedAgentId);
         if (!targetAgent) {
+          if (reqId !== loadRequestIdRef.current) return;
           setVolumes([]);
-          setIsLoading(false);
           return;
         }
         if (!targetAgent.isOnline && hasCheckedHealth) {
+          if (reqId !== loadRequestIdRef.current) return;
           setErrorMsg(`Agent node '${targetAgent.name}' is currently offline.`);
           setVolumes([]);
-          setIsLoading(false);
           return;
         }
         if (!targetAgent.isOnline) {
-          setIsLoading(false);
           return;
         }
 
         const vList = await fetchVolumes(targetAgent);
+        if (reqId !== loadRequestIdRef.current) return;
         setVolumes(vList.map((v) => ({ ...v, agentName: targetAgent.name, agentUrl: targetAgent.url })));
       }
     } catch (err: any) {
+      if (reqId !== loadRequestIdRef.current) return;
       setErrorMsg(err.message || 'Failed to load volume list');
     } finally {
-      setIsLoading(false);
+      if (reqId === loadRequestIdRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [authToken, selectedAgentId, hasCheckedHealth]);
 
@@ -258,8 +265,8 @@ export default function VolumesPage() {
     }
   }, [authToken, agents.length, selectedAgentId, selectedOnline, hasCheckedHealth, loadVolumes]);
 
-  const handleSessionTerminated = useCallback(() => {
-    window.location.href = '/';
+  const handleSessionTerminated = useCallback((reason: 'idle_timeout' | 'concurrent_session') => {
+    window.location.href = `/?reason=${encodeURIComponent(reason)}`;
   }, []);
 
   const handleDeleteVolumeConfirm = async () => {
@@ -345,7 +352,7 @@ export default function VolumesPage() {
         selectedAgentId={selectedAgentId}
         onSelectAgent={setSelectedAgentId}
         onOpenAddAgent={() => {
-          window.location.href = '/';
+          window.location.href = '/?addAgent=1';
         }}
         isAuthenticated={!!authToken}
         currentUser={currentUser}
@@ -366,7 +373,7 @@ export default function VolumesPage() {
           selectedAgentId={selectedAgentId}
           onSelectAgent={setSelectedAgentId}
           onOpenAddAgent={() => {
-            window.location.href = '/';
+            window.location.href = '/?addAgent=1';
           }}
           currentUserRole={currentUserRole}
           showVersions={showVersions}
@@ -402,6 +409,7 @@ export default function VolumesPage() {
           )}
 
           <VolumeTable
+            key={selectedAgentId}
             volumes={volumes}
             agents={agents}
             isLoading={isLoading}

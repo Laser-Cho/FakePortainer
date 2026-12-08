@@ -15,6 +15,7 @@ let uidCache = { ts: 0, map: new Map() };
 let prevSnapshot = null;
 let lastResult = null;
 let lastResultTs = 0;
+let inFlightPromise = null;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -276,73 +277,97 @@ async function collectHostHtop() {
   if (lastResult && now - lastResultTs < 300) {
     return lastResult;
   }
-
-  const procRoot = resolveProcRoot();
-  const uidMap = loadUidMap();
-  const scope = detectScope(procRoot);
-
-  let baseSnap = prevSnapshot;
-  let currSnap;
-
-  if (!baseSnap || baseSnap.procRoot !== procRoot || now - baseSnap.ts > 30000) {
-    baseSnap = takeSnapshot(procRoot, uidMap);
-    await sleep(250);
-    currSnap = takeSnapshot(procRoot, uidMap);
-  } else {
-    currSnap = takeSnapshot(procRoot, uidMap);
+  if (inFlightPromise) {
+    return inFlightPromise;
   }
 
-  prevSnapshot = currSnap;
+  inFlightPromise = (async () => {
+    const startNow = Date.now();
+    const procRoot = resolveProcRoot();
+    const uidMap = loadUidMap();
+    const scope = detectScope(procRoot);
 
-  const mem = readMemInfo(procRoot);
-  const { loadAvg, uptimeSec } = readLoadAvgAndUptime(procRoot);
+    let baseSnap = prevSnapshot;
+    let currSnap;
 
-  const deltaTotal = Math.max(1, currSnap.cpu.total - baseSnap.cpu.total);
-  const deltaIdle = Math.max(0, currSnap.cpu.idle - baseSnap.cpu.idle);
-  const deltaUser = Math.max(0, currSnap.cpu.user - baseSnap.cpu.user);
-  const deltaSys = Math.max(0, currSnap.cpu.sys - baseSnap.cpu.sys);
-  const cores = currSnap.cpu.cores;
+    if (!baseSnap || baseSnap.procRoot !== procRoot || startNow - baseSnap.ts > 30000) {
+      baseSnap = takeSnapshot(procRoot, uidMap);
+      await sleep(250);
+      currSnap = takeSnapshot(procRoot, uidMap);
+    } else {
+      currSnap = takeSnapshot(procRoot, uidMap);
+    }
 
-  const cpuLoad = round1(clamp(0, 100, ((deltaTotal - deltaIdle) / deltaTotal) * 100));
-  const cpuUser = round1(clamp(0, 100, (deltaUser / deltaTotal) * 100));
-  const cpuSys = round1(clamp(0, 100, (deltaSys / deltaTotal) * 100));
+    const rawDeltaTotal = currSnap.cpu.total - baseSnap.cpu.total;
+    if (rawDeltaTotal > 0 || !prevSnapshot || prevSnapshot.procRoot !== procRoot) {
+      prevSnapshot = currSnap;
+    }
 
-  const processes = [];
-  for (const [key, currProc] of currSnap.procs.entries()) {
-    const prevProc = baseSnap.procs.get(key);
-    const deltaProc = prevProc ? Math.max(0, currProc.procTicks - prevProc.procTicks) : 0;
-    const procCpu = round1(clamp(0, cores * 100, (deltaProc / deltaTotal) * 100 * cores));
-    const procMem = mem.total > 0 ? round1((currProc.rssBytes / mem.total) * 100) : 0;
+    const mem = readMemInfo(procRoot);
+    const { loadAvg, uptimeSec } = readLoadAvgAndUptime(procRoot);
 
-    processes.push({
-      pid: currProc.pid,
-      name: currProc.name,
-      cpu: procCpu,
-      mem: procMem,
-      memRssBytes: currProc.rssBytes,
-      user: currProc.user,
-      state: currProc.state,
-    });
-  }
+    const cores = currSnap.cpu.cores;
+    let cpuLoad = 0;
+    let cpuUser = 0;
+    let cpuSys = 0;
 
-  const result = {
-    scope,
-    procSource: procRoot,
-    cpu: {
-      load: cpuLoad,
-      user: cpuUser,
-      sys: cpuSys,
-      cores,
-    },
-    mem,
-    loadAvg,
-    uptimeSec,
-    processes,
-  };
+    if (rawDeltaTotal > 0) {
+      const deltaIdle = Math.max(0, currSnap.cpu.idle - baseSnap.cpu.idle);
+      const deltaUser = Math.max(0, currSnap.cpu.user - baseSnap.cpu.user);
+      const deltaSys = Math.max(0, currSnap.cpu.sys - baseSnap.cpu.sys);
+      cpuLoad = round1(clamp(0, 100, ((rawDeltaTotal - deltaIdle) / rawDeltaTotal) * 100));
+      cpuUser = round1(clamp(0, 100, (deltaUser / rawDeltaTotal) * 100));
+      cpuSys = round1(clamp(0, 100, (deltaSys / rawDeltaTotal) * 100));
+    } else if (lastResult && lastResult.procSource === procRoot && lastResult.cpu) {
+      cpuLoad = lastResult.cpu.load;
+      cpuUser = lastResult.cpu.user;
+      cpuSys = lastResult.cpu.sys;
+    }
 
-  lastResult = result;
-  lastResultTs = Date.now();
-  return result;
+    const processes = [];
+    for (const [key, currProc] of currSnap.procs.entries()) {
+      const prevProc = baseSnap.procs.get(key);
+      const deltaProc = prevProc ? Math.max(0, currProc.procTicks - prevProc.procTicks) : 0;
+      const procCpu =
+        rawDeltaTotal > 0
+          ? round1(clamp(0, cores * 100, (deltaProc / rawDeltaTotal) * 100 * cores))
+          : 0;
+      const procMem = mem.total > 0 ? round1((currProc.rssBytes / mem.total) * 100) : 0;
+
+      processes.push({
+        pid: currProc.pid,
+        name: currProc.name,
+        cpu: procCpu,
+        mem: procMem,
+        memRssBytes: currProc.rssBytes,
+        user: currProc.user,
+        state: currProc.state,
+      });
+    }
+
+    const result = {
+      scope,
+      procSource: procRoot,
+      cpu: {
+        load: cpuLoad,
+        user: cpuUser,
+        sys: cpuSys,
+        cores,
+      },
+      mem,
+      loadAvg,
+      uptimeSec,
+      processes,
+    };
+
+    lastResult = result;
+    lastResultTs = Date.now();
+    return result;
+  })().finally(() => {
+    inFlightPromise = null;
+  });
+
+  return inFlightPromise;
 }
 
 module.exports = {

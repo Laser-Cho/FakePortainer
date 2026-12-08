@@ -49,21 +49,27 @@ export default function IdleTimeoutGuard({
       return;
     }
 
+    let cancelled = false;
+    const controller = new AbortController();
+
     lastActivityRef.current = Date.now();
     lastServerPingRef.current = Date.now();
     terminatedRef.current = false;
     setRemainingSeconds(effectiveLimitSeconds);
 
     const handleUserActivity = () => {
+      if (cancelled) return;
       const now = Date.now();
       lastActivityRef.current = now;
       // Sync user activity to server at most once per 30 seconds
       if (now - lastServerPingRef.current >= 30000) {
         lastServerPingRef.current = now;
-        fetch('/api/auth/activity', { method: 'POST' })
+        fetch('/api/auth/activity', { method: 'POST', signal: controller.signal })
           .then(async (res) => {
-            if (res.status === 401 && !terminatedRef.current) {
+            if (cancelled || terminatedRef.current) return;
+            if (res.status === 401) {
               const data = await res.json().catch(() => ({}));
+              if (cancelled || terminatedRef.current) return;
               terminatedRef.current = true;
               onTerminatedRef.current(data.concurrentSessionBlocked ? 'concurrent_session' : 'idle_timeout');
             }
@@ -72,16 +78,18 @@ export default function IdleTimeoutGuard({
       }
     };
 
-    const events = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart'];
-    events.forEach((ev) => window.addEventListener(ev, handleUserActivity, { passive: true }));
+    const nonScrollEvents = ['mousemove', 'mousedown', 'keydown', 'touchstart'];
+    nonScrollEvents.forEach((ev) => window.addEventListener(ev, handleUserActivity, { passive: true }));
+    window.addEventListener('scroll', handleUserActivity, { passive: true, capture: true });
 
     let pollTicks = 0;
     const timer = setInterval(async () => {
+      if (cancelled) return;
       const elapsedSec = Math.floor((Date.now() - lastActivityRef.current) / 1000);
       const left = Math.max(0, effectiveLimitSeconds - elapsedSec);
       setRemainingSeconds(left);
 
-      if (left <= 0 && !terminatedRef.current) {
+      if (left <= 0 && !terminatedRef.current && !cancelled) {
         terminatedRef.current = true;
         try {
           await fetch('/api/auth/logout', {
@@ -90,7 +98,9 @@ export default function IdleTimeoutGuard({
             body: JSON.stringify({ reason: 'idle_timeout' }),
           });
         } catch {}
-        onTerminatedRef.current('idle_timeout');
+        if (!cancelled) {
+          onTerminatedRef.current('idle_timeout');
+        }
         return;
       }
 
@@ -101,9 +111,12 @@ export default function IdleTimeoutGuard({
           const res = await fetch('/api/auth/me', {
             headers: { 'X-Background-Poll': 'true' },
             cache: 'no-store',
+            signal: controller.signal,
           });
-          if (res.status === 401 && !terminatedRef.current) {
+          if (cancelled || terminatedRef.current) return;
+          if (res.status === 401) {
             const data = await res.json().catch(() => ({}));
+            if (cancelled || terminatedRef.current) return;
             terminatedRef.current = true;
             onTerminatedRef.current(data.concurrentSessionBlocked ? 'concurrent_session' : 'idle_timeout');
           }
@@ -112,7 +125,10 @@ export default function IdleTimeoutGuard({
     }, 1000);
 
     return () => {
-      events.forEach((ev) => window.removeEventListener(ev, handleUserActivity));
+      cancelled = true;
+      controller.abort();
+      nonScrollEvents.forEach((ev) => window.removeEventListener(ev, handleUserActivity));
+      window.removeEventListener('scroll', handleUserActivity, { capture: true });
       clearInterval(timer);
     };
   }, [isAuthenticated, effectiveLimitSeconds]);

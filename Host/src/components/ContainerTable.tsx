@@ -10,7 +10,12 @@ interface ContainerTableProps {
   containers: ContainerInfo[];
   allVolumes?: VolumeInfo[];
   isLoading: boolean;
-  onControl: (containerId: string, action: 'start' | 'stop' | 'restart' | 'remove', removeVolumes?: boolean) => void;
+  onControl: (
+    containerId: string,
+    action: 'start' | 'stop' | 'restart' | 'remove',
+    removeVolumes?: boolean,
+    agentUrl?: string
+  ) => void;
   onOpenLogs: (container: ContainerInfo) => void;
   currentUserRole?: string | null;
   canModifyNode?: (agentUrl?: string) => boolean;
@@ -100,7 +105,7 @@ export default function ContainerTable({
   const filteredContainers = useMemo(() => {
     return containers.filter((c) => {
       if (filters.state.length > 0 && !filters.state.includes(c.state)) return false;
-      if (filters.node.length > 0 && !filters.node.includes(c.agentName || 'Unknown Node')) return false;
+      if (hasNodeColumn && filters.node.length > 0 && !filters.node.includes(c.agentName || 'Unknown Node')) return false;
       if (filters.name.length > 0 && !filters.name.includes(c.name)) return false;
       if (filters.image.length > 0 && !filters.image.includes(c.image)) return false;
       if (filters.compose.length > 0 && !filters.compose.includes(c.composeFile || 'Standalone')) return false;
@@ -108,7 +113,7 @@ export default function ContainerTable({
       if (filters.ports.length > 0 && !getPortTokens(c).some((t) => filters.ports.includes(t))) return false;
       return true;
     });
-  }, [containers, filters]);
+    }, [containers, filters, hasNodeColumn]);
 
   // Modal State
   const [activeModal, setActiveModal] = useState<{
@@ -118,7 +123,7 @@ export default function ContainerTable({
 
   const handleConfirmAction = (options?: { removeVolumes?: boolean }) => {
     if (!activeModal) return;
-    onControl(activeModal.container.id, activeModal.action, options?.removeVolumes);
+    onControl(activeModal.container.id, activeModal.action, options?.removeVolumes, activeModal.container.agentUrl);
     setActiveModal(null);
   };
 
@@ -337,9 +342,9 @@ export default function ContainerTable({
                   </td>
 
                   <td className="px-6 py-4 text-xs font-mono text-slate-400">
-                    {container.ports.length > 0 ? (
+                    {(container.ports || []).length > 0 ? (
                       <div className="flex flex-wrap gap-1">
-                        {container.ports.map((p, idx) => (
+                        {(container.ports || []).map((p, idx) => (
                           <span
                             key={idx}
                             className="bg-slate-950 border border-slate-800 px-1.5 py-0.5 rounded text-[11px] text-blue-300"

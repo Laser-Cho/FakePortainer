@@ -2,7 +2,14 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { ContainerInfo, AgentConfig } from '../lib/types';
-import { X, Terminal, Trash2, Pause, Play } from 'lucide-react';
+import { X, Terminal, Trash2, Pause, Play, RotateCw } from 'lucide-react';
+
+const MAX_LOG_ENTRIES = 2000;
+
+function appendLog(prev: string[], entry: string): string[] {
+  const next = [...prev, entry];
+  return next.length > MAX_LOG_ENTRIES ? next.slice(next.length - MAX_LOG_ENTRIES) : next;
+}
 
 interface LogViewerModalProps {
   container: ContainerInfo | null;
@@ -12,7 +19,9 @@ interface LogViewerModalProps {
 
 export default function LogViewerModal({ container, agent, onClose }: LogViewerModalProps) {
   const [logs, setLogs] = useState<string[]>([]);
-  const [isStreaming, setIsStreaming] = useState(true);
+  const [autoScroll, setAutoScroll] = useState(true);
+  const [connState, setConnState] = useState<'connecting' | 'connected' | 'closed' | 'error'>('connecting');
+  const [reconnectSeq, setReconnectSeq] = useState(0);
   const logEndRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -24,7 +33,8 @@ export default function LogViewerModal({ container, agent, onClose }: LogViewerM
 
     let cancelled = false;
     setLogs([]);
-    setIsStreaming(true);
+    setAutoScroll(true);
+    setConnState('connecting');
 
     const connectWebSocket = async () => {
       try {
@@ -37,8 +47,10 @@ export default function LogViewerModal({ container, agent, onClose }: LogViewerM
         if (!tokenRes.ok) {
           const errData = await tokenRes.json().catch(() => ({}));
           if (!cancelled) {
-            setLogs((prev) => [...prev, `[ERR] Failed to obtain WS session token: ${errData.error || tokenRes.status}\n`]);
-            setIsStreaming(false);
+            setLogs((prev) =>
+              appendLog(prev, `[ERR] Failed to obtain WS session token: ${errData.error || tokenRes.status}\n`)
+            );
+            setConnState('error');
           }
           return;
         }
@@ -52,32 +64,37 @@ export default function LogViewerModal({ container, agent, onClose }: LogViewerM
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 
+        ws.onopen = () => {
+          if (!cancelled) setConnState('connected');
+        };
+
         ws.onmessage = (event) => {
           if (cancelled) return;
           try {
             const payload = JSON.parse(event.data);
             if (payload.data) {
-              setLogs((prev) => [...prev, payload.data]);
+              setLogs((prev) => appendLog(prev, payload.data));
             }
           } catch {
-            setLogs((prev) => [...prev, event.data]);
+            setLogs((prev) => appendLog(prev, event.data));
           }
         };
 
         ws.onerror = () => {
           if (cancelled) return;
-          setLogs((prev) => [...prev, '\n[ERR] WebSocket connection error']);
+          setConnState('error');
+          setLogs((prev) => appendLog(prev, '\n[ERR] WebSocket connection error'));
         };
 
         ws.onclose = () => {
           if (cancelled) return;
-          setIsStreaming(false);
-          setLogs((prev) => [...prev, '\n[INFO] WebSocket stream closed']);
+          setConnState('closed');
+          setLogs((prev) => appendLog(prev, '\n[INFO] WebSocket stream closed'));
         };
       } catch (err: any) {
         if (!cancelled) {
-          setLogs((prev) => [...prev, `\n[ERR] ${err.message || 'WebSocket init error'}`]);
-          setIsStreaming(false);
+          setLogs((prev) => appendLog(prev, `\n[ERR] ${err.message || 'WebSocket init error'}`));
+          setConnState('error');
         }
       }
     };
@@ -94,13 +111,13 @@ export default function LogViewerModal({ container, agent, onClose }: LogViewerM
       }
       wsRef.current = null;
     };
-  }, [containerId, agentUrl]);
+  }, [containerId, agentUrl, reconnectSeq]);
 
   useEffect(() => {
-    if (isStreaming) {
-      logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (autoScroll) {
+      logEndRef.current?.scrollIntoView({ behavior: 'auto' });
     }
-  }, [logs, isStreaming]);
+  }, [logs, autoScroll]);
 
   if (!container || !agent) return null;
 
@@ -122,11 +139,21 @@ export default function LogViewerModal({ container, agent, onClose }: LogViewerM
           </div>
 
           <div className="flex items-center space-x-3">
+            {(connState === 'closed' || connState === 'error') && (
+              <button
+                onClick={() => setReconnectSeq((s) => s + 1)}
+                className="flex items-center space-x-1 text-xs text-emerald-300 bg-emerald-950/60 px-3 py-1.5 rounded border border-emerald-700 hover:bg-emerald-900/60"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                <span>Reconnect</span>
+              </button>
+            )}
+
             <button
-              onClick={() => setIsStreaming(!isStreaming)}
+              onClick={() => setAutoScroll(!autoScroll)}
               className="flex items-center space-x-1 text-xs text-slate-300 bg-slate-800 px-3 py-1.5 rounded border border-slate-700 hover:bg-slate-700"
             >
-              {isStreaming ? (
+              {autoScroll ? (
                 <>
                   <Pause className="w-3.5 h-3.5 text-amber-400" />
                   <span>Pause Scroll</span>

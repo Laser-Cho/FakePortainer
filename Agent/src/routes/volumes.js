@@ -31,7 +31,7 @@ router.get('/', async (req, res) => {
         if (isAttached) {
           attachedContainers.push({
             id: c.Id.substring(0, 12),
-            name: c.Names[0] ? c.Names[0].replace(/^\//, '') : 'unnamed',
+            name: c.Names?.[0] ? c.Names[0].replace(/^\//, '') : 'unnamed',
             state: c.State
           });
         }

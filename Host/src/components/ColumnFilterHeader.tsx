@@ -130,7 +130,9 @@ export default function ColumnFilterHeader({
     }
 
     const allVals = options.map((o) => o.value);
-    setDraftSelected(selected.length > 0 ? new Set(selected) : new Set(allVals));
+    const validSet = new Set(allVals);
+    const validSelected = selected.filter((v) => validSet.has(v));
+    setDraftSelected(validSelected.length > 0 ? new Set(validSelected) : new Set(allVals));
     setSearch('');
 
     if (triggerRef.current && typeof window !== 'undefined') {
@@ -169,14 +171,21 @@ export default function ColumnFilterHeader({
     };
 
     const handleResize = () => setIsOpen(false);
+    const handleScroll = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && menuRef.current?.contains(target)) return;
+      setIsOpen(false);
+    };
 
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleKeyDown);
     window.addEventListener('resize', handleResize);
+    window.addEventListener('scroll', handleScroll, true);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('scroll', handleScroll, true);
     };
   }, [isOpen]);
 
@@ -215,10 +224,11 @@ export default function ColumnFilterHeader({
   };
 
   const handleApply = () => {
-    if (draftSelected.size === 0 || draftSelected.size >= options.length) {
+    const validSelected = options.map((o) => o.value).filter((v) => draftSelected.has(v));
+    if (validSelected.length === 0 || validSelected.length >= options.length) {
       onChange([]);
     } else {
-      onChange(Array.from(draftSelected));
+      onChange(validSelected);
     }
     setIsOpen(false);
   };

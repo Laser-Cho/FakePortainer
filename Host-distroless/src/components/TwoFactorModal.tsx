@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ShieldCheck, ShieldAlert, CheckCircle2, X, Copy } from 'lucide-react';
 
 interface TwoFactorModalProps {
@@ -18,21 +18,50 @@ export default function TwoFactorModal({ isOpen, onClose, onStatusChange }: TwoF
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isFetchingStatus, setIsFetchingStatus] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
     if (!isOpen) return;
+
+    const controller = new AbortController();
     setError('');
     setSuccessMsg('');
     setCurrentPassword('');
     setTotpCode('');
-    fetch('/api/auth/2fa', { cache: 'no-store' })
-      .then((res) => res.json())
-      .then((data) => {
+    setIsFetchingStatus(true);
+
+    fetch('/api/auth/2fa', { cache: 'no-store', signal: controller.signal })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || '2단계 인증 상태 조회에 실패했습니다.');
+        }
         setEnabled(!!data.enabled);
         setSecret(data.pendingSecret || '');
         setOtpAuthUri(data.otpAuthUri || '');
       })
-      .catch(() => {});
+      .catch((err: any) => {
+        if (err?.name === 'AbortError') return;
+        setError(err?.message || '2단계 인증 상태 조회 중 오류가 발생했습니다.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsFetchingStatus(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -57,9 +86,12 @@ export default function TwoFactorModal({ isOpen, onClose, onStatusChange }: TwoF
       const data = await res.json();
       if (res.ok && data.success) {
         setEnabled(!!data.enabled);
+        setCurrentPassword('');
+        setTotpCode('');
         setSuccessMsg(data.message);
         if (onStatusChange) onStatusChange(!!data.enabled);
-        setTimeout(() => onClose(), 1200);
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = setTimeout(() => onClose(), 1200);
       } else {
         setError(data.error || '2단계 인증 설정 실패');
       }
@@ -154,12 +186,18 @@ export default function TwoFactorModal({ isOpen, onClose, onStatusChange }: TwoF
 
           <button
             type="submit"
-            disabled={isLoading}
-            className={`w-full py-2.5 text-xs font-semibold text-white rounded-xl transition ${
+            disabled={isLoading || isFetchingStatus || !!successMsg}
+            className={`w-full py-2.5 text-xs font-semibold text-white rounded-xl transition disabled:opacity-60 disabled:cursor-not-allowed ${
               enabled ? 'bg-rose-600 hover:bg-rose-500' : 'bg-emerald-600 hover:bg-emerald-500'
             }`}
           >
-            {isLoading ? '처리 중...' : enabled ? '2단계 인증 비활성화' : '2단계 인증 활성화'}
+            {isFetchingStatus
+              ? '상태 확인 중...'
+              : isLoading
+              ? '처리 중...'
+              : enabled
+              ? '2단계 인증 비활성화'
+              : '2단계 인증 활성화'}
           </button>
         </form>
       </div>

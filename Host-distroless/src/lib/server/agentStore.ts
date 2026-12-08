@@ -3,6 +3,12 @@ import path from 'path';
 import crypto from 'crypto';
 import { AgentConfig } from '../types';
 import { decryptBufferAuto, encryptTextGCM } from './cryptoUtil';
+import { normalizeNodeUrl } from '../permissions';
+
+export function makeStableAgentId(rawUrl: string): string {
+  const norm = normalizeNodeUrl(rawUrl);
+  return 'agent-' + crypto.createHash('sha256').update(norm).digest('hex').slice(0, 12);
+}
 
 const LEGACY_HEADER = Buffer.from('DWPT_BIN:', 'utf-8');
 const LEGACY_KEY = crypto.createHash('sha256').update('DockWatch_Secret_Key_2026').digest();
@@ -108,10 +114,12 @@ export function parseAgentsFromFileContent(fileContent: string): AgentConfig[] {
       url = `http://${url}`;
     }
 
+    const cleanUrl = url.replace(/\/$/, '');
+
     agents.push({
-      id: `watch-agent-${index + 1}`,
+      id: makeStableAgentId(cleanUrl),
       name,
-      url: url.replace(/\/$/, ''),
+      url: cleanUrl,
       token: token || defaultToken,
       isOnline: false,
     });

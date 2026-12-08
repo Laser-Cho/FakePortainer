@@ -1,10 +1,13 @@
 const url = require('url');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const { StringDecoder } = require('string_decoder');
 const { docker } = require('../docker');
 
 const AGENT_SECRET_TOKEN = process.env.AGENT_SECRET_TOKEN || '1';
 const VALID_ID_REGEX = /^[a-zA-Z0-9_.-]{1,128}$/;
+const MAX_WS_BUFFERED_BYTES = 4 * 1024 * 1024;
+const MAX_PENDING_BYTES = 2 * 1024 * 1024;
 
 function safeEqual(a, b) {
   const bufA = Buffer.from(String(a || ''));
@@ -14,10 +17,42 @@ function safeEqual(a, b) {
 }
 
 function setupLogStreamWebSocket(wss) {
+  wss.on('error', (err) => {
+    console.error('[WS Server Error]', err.message);
+  });
+
   wss.on('connection', async (ws, req) => {
     const parsedUrl = url.parse(req.url, true);
     const pathname = parsedUrl.pathname || '';
     const token = parsedUrl.query.token;
+
+    let logStream = null;
+    let heartbeatTimer = null;
+    let resumeTimer = null;
+    let cleanedUp = false;
+
+    const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      if (resumeTimer) {
+        clearInterval(resumeTimer);
+        resumeTimer = null;
+      }
+      if (logStream && typeof logStream.destroy === 'function') {
+        logStream.destroy();
+        logStream = null;
+      }
+    };
+
+    ws.on('error', (err) => {
+      console.error('[WS Client Error]', err.message);
+      cleanup();
+    });
+    ws.on('close', cleanup);
 
     const sendJson = (obj) => {
       if (ws.readyState === ws.OPEN) {
@@ -55,33 +90,86 @@ function setupLogStreamWebSocket(wss) {
       const info = await container.inspect().catch(() => null);
       const isTty = !!(info && info.Config && info.Config.Tty);
 
-      const logStream = await container.logs({
+      const stream = await container.logs({
         follow: true,
         stdout: true,
         stderr: true,
         tail: 100,
         timestamps: true,
       });
+      logStream = stream;
 
-      if (ws.readyState !== ws.OPEN) {
-        if (logStream && typeof logStream.destroy === 'function') {
-          logStream.destroy();
-        }
+      if (cleanedUp || ws.readyState !== ws.OPEN) {
+        cleanup();
         return;
       }
+
+      ws.isAlive = true;
+      ws.on('pong', () => {
+        ws.isAlive = true;
+      });
+      heartbeatTimer = setInterval(() => {
+        if (!ws.isAlive) {
+          cleanup();
+          ws.terminate();
+          return;
+        }
+        ws.isAlive = false;
+        if (ws.readyState === ws.OPEN) {
+          ws.ping();
+        }
+      }, 30000);
 
       sendJson({ type: 'info', data: `=== Stream connected for container ${containerId} ===\n` });
 
       let pending = Buffer.alloc(0);
+      const ttyDecoder = new StringDecoder('utf8');
+      const fallbackDecoder = new StringDecoder('utf8');
+      let pausedSince = 0;
+
+      const checkBackpressure = () => {
+        if (!logStream || typeof logStream.pause !== 'function') return;
+        if (ws.bufferedAmount > MAX_WS_BUFFERED_BYTES && !resumeTimer) {
+          logStream.pause();
+          pausedSince = Date.now();
+          resumeTimer = setInterval(() => {
+            if (cleanedUp || ws.readyState !== ws.OPEN) {
+              cleanup();
+              return;
+            }
+            if (ws.bufferedAmount <= MAX_WS_BUFFERED_BYTES / 2) {
+              clearInterval(resumeTimer);
+              resumeTimer = null;
+              if (logStream && typeof logStream.resume === 'function') {
+                logStream.resume();
+              }
+            } else if (Date.now() - pausedSince > 30000) {
+              cleanup();
+              ws.close(1008, 'Slow consumer');
+            }
+          }, 100);
+        }
+      };
 
       logStream.on('data', (chunk) => {
+        if (cleanedUp) return;
         if (isTty) {
-          sendJson({ type: 'log', data: chunk.toString('utf8') });
+          const text = ttyDecoder.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          if (text) sendJson({ type: 'log', data: text });
+          checkBackpressure();
           return;
         }
 
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         pending = Buffer.concat([pending, buf]);
+
+        if (pending.length > MAX_PENDING_BYTES) {
+          const flushed = fallbackDecoder.write(pending);
+          if (flushed) sendJson({ type: 'log', data: flushed });
+          pending = Buffer.alloc(0);
+          checkBackpressure();
+          return;
+        }
 
         while (pending.length >= 8) {
           const isValidHeader =
@@ -91,28 +179,49 @@ function setupLogStreamWebSocket(wss) {
             pending[3] === 0;
 
           if (!isValidHeader) {
-            sendJson({ type: 'log', data: pending.toString('utf8') });
+            const text = fallbackDecoder.write(pending);
+            if (text) sendJson({ type: 'log', data: text });
             pending = Buffer.alloc(0);
             break;
           }
 
           const payloadLen = pending.readUInt32BE(4);
+          if (payloadLen > MAX_PENDING_BYTES) {
+            const flushed = fallbackDecoder.write(pending);
+            if (flushed) sendJson({ type: 'log', data: flushed });
+            pending = Buffer.alloc(0);
+            break;
+          }
           if (pending.length < 8 + payloadLen) {
             break;
           }
 
           const frameText = pending.subarray(8, 8 + payloadLen).toString('utf8');
-          pending = pending.subarray(8 + payloadLen);
+          pending =
+            pending.length > 8 + payloadLen
+              ? Buffer.from(pending.subarray(8 + payloadLen))
+              : Buffer.alloc(0);
           sendJson({ type: 'log', data: frameText });
         }
+
+        checkBackpressure();
       });
 
       logStream.on('end', () => {
-        if (pending.length > 0) {
-          sendJson({ type: 'log', data: pending.toString('utf8') });
-          pending = Buffer.alloc(0);
+        if (isTty) {
+          const tail = ttyDecoder.end();
+          if (tail) sendJson({ type: 'log', data: tail });
+        } else {
+          if (pending.length > 0) {
+            const rem = fallbackDecoder.write(pending);
+            if (rem) sendJson({ type: 'log', data: rem });
+            pending = Buffer.alloc(0);
+          }
+          const tail = fallbackDecoder.end();
+          if (tail) sendJson({ type: 'log', data: tail });
         }
         sendJson({ type: 'info', data: '\n=== Log stream ended ===' });
+        cleanup();
         if (ws.readyState === ws.OPEN) {
           ws.close();
         }
@@ -120,17 +229,13 @@ function setupLogStreamWebSocket(wss) {
 
       logStream.on('error', (err) => {
         sendJson({ type: 'error', data: `Log stream error: ${err.message}` });
+        cleanup();
         if (ws.readyState === ws.OPEN) {
           ws.close();
         }
       });
-
-      ws.on('close', () => {
-        if (logStream && typeof logStream.destroy === 'function') {
-          logStream.destroy();
-        }
-      });
     } catch (err) {
+      cleanup();
       sendJson({ type: 'error', data: `Container error: ${err.message}` });
       if (ws.readyState === ws.OPEN) {
         ws.close();

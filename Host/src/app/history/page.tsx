@@ -11,7 +11,7 @@ import IdleTimeoutGuard from '../../components/IdleTimeoutGuard';
 import NodePermissionsModal from '../../components/NodePermissionsModal';
 import ColumnFilterHeader, { ActiveFilterBar, buildFilterOptions } from '../../components/ColumnFilterHeader';
 import { AgentConfig, HistoryLogItem, NodePermission, SystemLogItem, UserProfile } from '../../lib/types';
-import { summarizeNodePermissions } from '../../lib/permissions';
+import { normalizeNodeUrl, summarizeNodePermissions } from '../../lib/permissions';
 import { checkAgentHealthInfo } from '../../lib/api';
 import {
   RefreshCw,
@@ -108,10 +108,20 @@ export default function HistoryPage() {
   const [hostBuiltAt, setHostBuiltAt] = useState<string | null>(null);
   const [hostVariant, setHostVariant] = useState<string | null>(null);
   const agentsRef = useRef<AgentConfig[]>([]);
+  const notificationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingReauthRetryRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     agentsRef.current = agents;
   }, [agents]);
+
+  useEffect(() => {
+    return () => {
+      if (notificationTimerRef.current) {
+        clearTimeout(notificationTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     fetch('/api/config', { cache: 'no-store' })
@@ -129,8 +139,8 @@ export default function HistoryPage() {
       .catch(() => {});
   }, []);
 
-  const handleSessionTerminated = useCallback(() => {
-    window.location.href = '/';
+  const handleSessionTerminated = useCallback((reason: 'idle_timeout' | 'concurrent_session') => {
+    window.location.href = `/?reason=${encodeURIComponent(reason)}`;
   }, []);
 
   const [integrityReport, setIntegrityReport] = useState<{
@@ -145,8 +155,14 @@ export default function HistoryPage() {
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const showNotification = (type: 'success' | 'error', message: string) => {
+    if (notificationTimerRef.current) {
+      clearTimeout(notificationTimerRef.current);
+    }
     setNotification({ type, message });
-    setTimeout(() => setNotification(null), 5000);
+    notificationTimerRef.current = setTimeout(() => {
+      setNotification(null);
+      notificationTimerRef.current = null;
+    }, 5000);
   };
 
   useEffect(() => {
@@ -412,60 +428,76 @@ export default function HistoryPage() {
       `'${username}' 계정의 잠금을 해제합니다.\n임시 비밀번호로 초기화하려면 새 비밀번호(8자 이상, 3종 조합)를 입력하고, 기존 비밀번호 유지 시 비워두고 확인을 누르세요:`
     );
     if (tempPassword === null) return;
-    try {
-      const res = await fetch('/api/users', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId,
-          action: 'unlock',
-          tempPassword: tempPassword.trim() || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showNotification('success', data.message || `'${username}' 계정 잠금이 해제되었습니다.`);
-        fetchUsers();
-        fetchSystemLogs();
-      } else if (data.requireReauth) {
-        setPendingReauthAction('users');
-        setIsReauthOpen(true);
-      } else {
-        showNotification('error', data.error || '잠금 해제 실패');
+
+    const execute = async () => {
+      try {
+        const res = await fetch('/api/users', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId,
+            action: 'unlock',
+            tempPassword: tempPassword.trim() || undefined,
+          }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          showNotification('success', data.message || `'${username}' 계정 잠금이 해제되었습니다.`);
+          fetchUsers();
+          fetchSystemLogs();
+        } else if (data.requireReauth) {
+          pendingReauthRetryRef.current = () => {
+            void execute();
+          };
+          setPendingReauthAction('users');
+          setIsReauthOpen(true);
+        } else {
+          showNotification('error', data.error || '잠금 해제 실패');
+        }
+      } catch (e: any) {
+        showNotification('error', e.message);
       }
-    } catch (e: any) {
-      showNotification('error', e.message);
-    }
+    };
+
+    await execute();
   };
 
   const handleRoleChange = async (userId: string, username: string, newRole: 'admin' | 'user' | 'monitor') => {
     const approvalNote = window.prompt(`'${username}'의 권한을 [${newRole}]로 변경하는 승인 근거/사유를 입력하세요:`);
     if (approvalNote === null) return;
-    try {
-      const res = await fetch('/api/users', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, action: 'update_role', role: newRole, approvalNote }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showNotification(
-          'success',
-          newRole === 'user'
-            ? `'${username}' 권한이 USER로 변경되었습니다. '노드별 권한' 버튼에서 노드별 뷰어·변경 권한을 설정하세요.`
-            : `'${username}' 권한이 ${newRole}(으)로 변경되었습니다.`
-        );
-        fetchUsers();
-        fetchSystemLogs();
-      } else if (data.requireReauth) {
-        setPendingReauthAction('users');
-        setIsReauthOpen(true);
-      } else {
-        showNotification('error', data.error || '권한 변경 실패');
+
+    const execute = async () => {
+      try {
+        const res = await fetch('/api/users', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, action: 'update_role', role: newRole, approvalNote }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          showNotification(
+            'success',
+            newRole === 'user'
+              ? `'${username}' 권한이 USER로 변경되었습니다. '노드별 권한' 버튼에서 노드별 뷰어·변경 권한을 설정하세요.`
+              : `'${username}' 권한이 ${newRole}(으)로 변경되었습니다.`
+          );
+          fetchUsers();
+          fetchSystemLogs();
+        } else if (data.requireReauth) {
+          pendingReauthRetryRef.current = () => {
+            void execute();
+          };
+          setPendingReauthAction('users');
+          setIsReauthOpen(true);
+        } else {
+          showNotification('error', data.error || '권한 변경 실패');
+        }
+      } catch (e: any) {
+        showNotification('error', e.message);
       }
-    } catch (e: any) {
-      showNotification('error', e.message);
-    }
+    };
+
+    await execute();
   };
 
   const handleSaveNodePermissions = async (
@@ -509,70 +541,94 @@ export default function HistoryPage() {
       (currentIps || []).join(', ')
     );
     if (input === null) return;
-    try {
-      const res = await fetch('/api/users', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, action: 'update_allowed_ips', allowedIps: input }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showNotification('success', data.message);
-        fetchUsers();
-        fetchSystemLogs();
-      } else if (data.requireReauth) {
-        setPendingReauthAction('users');
-        setIsReauthOpen(true);
-      } else {
-        showNotification('error', data.error || 'IP 설정 실패');
+
+    const execute = async () => {
+      try {
+        const res = await fetch('/api/users', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, action: 'update_allowed_ips', allowedIps: input }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          showNotification('success', data.message);
+          fetchUsers();
+          fetchSystemLogs();
+        } else if (data.requireReauth) {
+          pendingReauthRetryRef.current = () => {
+            void execute();
+          };
+          setPendingReauthAction('users');
+          setIsReauthOpen(true);
+        } else {
+          showNotification('error', data.error || 'IP 설정 실패');
+        }
+      } catch (e: any) {
+        showNotification('error', e.message);
       }
-    } catch (e: any) {
-      showNotification('error', e.message);
-    }
+    };
+
+    await execute();
   };
 
   const handleReset2FA = async (userId: string, username: string) => {
     if (!window.confirm(`'${username}' 계정의 2단계 인증(OTP)을 초기화하시겠습니까?`)) return;
-    try {
-      const res = await fetch('/api/users', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, action: 'reset_2fa' }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showNotification('success', data.message);
-        fetchUsers();
-        fetchSystemLogs();
-      } else if (data.requireReauth) {
-        setPendingReauthAction('users');
-        setIsReauthOpen(true);
-      } else {
-        showNotification('error', data.error || 'OTP 초기화 실패');
+
+    const execute = async () => {
+      try {
+        const res = await fetch('/api/users', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, action: 'reset_2fa' }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          showNotification('success', data.message);
+          fetchUsers();
+          fetchSystemLogs();
+        } else if (data.requireReauth) {
+          pendingReauthRetryRef.current = () => {
+            void execute();
+          };
+          setPendingReauthAction('users');
+          setIsReauthOpen(true);
+        } else {
+          showNotification('error', data.error || 'OTP 초기화 실패');
+        }
+      } catch (e: any) {
+        showNotification('error', e.message);
       }
-    } catch (e: any) {
-      showNotification('error', e.message);
-    }
+    };
+
+    await execute();
   };
 
   const handleDeleteUser = async (userId: string, username: string) => {
     if (!window.confirm(`정말로 사용자 '${username}' 계정을 영구 삭제하시겠습니까?`)) return;
-    try {
-      const res = await fetch(`/api/users?userId=${userId}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (res.ok) {
-        showNotification('success', `'${username}' 사용자가 삭제되었습니다.`);
-        fetchUsers();
-        fetchSystemLogs();
-      } else if (data.requireReauth) {
-        setPendingReauthAction('users');
-        setIsReauthOpen(true);
-      } else {
-        showNotification('error', data.error || '사용자 삭제 실패');
+
+    const execute = async () => {
+      try {
+        const res = await fetch(`/api/users?userId=${userId}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (res.ok) {
+          showNotification('success', `'${username}' 사용자가 삭제되었습니다.`);
+          fetchUsers();
+          fetchSystemLogs();
+        } else if (data.requireReauth) {
+          pendingReauthRetryRef.current = () => {
+            void execute();
+          };
+          setPendingReauthAction('users');
+          setIsReauthOpen(true);
+        } else {
+          showNotification('error', data.error || '사용자 삭제 실패');
+        }
+      } catch (e: any) {
+        showNotification('error', e.message);
       }
-    } catch (e: any) {
-      showNotification('error', e.message);
-    }
+    };
+
+    await execute();
   };
 
   const actUserOptions = useMemo(
@@ -622,10 +678,27 @@ export default function HistoryPage() {
     [userList]
   );
 
+  const selectedAgent = useMemo(
+    () => (selectedAgentId === 'all' ? null : agents.find((a) => a.id === selectedAgentId) || null),
+    [agents, selectedAgentId]
+  );
+
   const filteredActivityLogs = useMemo(() => {
     const q = searchQuery.toLowerCase();
+    const selectedNormUrl = selectedAgent ? normalizeNodeUrl(selectedAgent.url) : '';
     return activityLogs.filter((log) => {
-      if (filterAction !== 'ALL' && log.actionType !== filterAction) return false;
+      if (selectedAgent) {
+        const logUrlMatches = log.agentUrl && normalizeNodeUrl(log.agentUrl) === selectedNormUrl;
+        const logNameMatches = !log.agentUrl && log.agentName === selectedAgent.name;
+        if (!logUrlMatches && !logNameMatches) return false;
+      }
+      if (filterAction !== 'ALL') {
+        if (filterAction === 'DELETE') {
+          if (log.actionType !== 'DELETE' && log.actionType !== 'REMOVE') return false;
+        } else if (log.actionType !== filterAction) {
+          return false;
+        }
+      }
       if (actUserFilter.length > 0 && !actUserFilter.includes(log.user || 'Operator')) return false;
       if (actIpFilter.length > 0 && !actIpFilter.includes(log.clientIp || '127.0.0.1')) return false;
       if (actNodeFilter.length > 0 && !actNodeFilter.includes(log.agentName)) return false;
@@ -640,7 +713,7 @@ export default function HistoryPage() {
         (log.containerName && log.containerName.toLowerCase().includes(q))
       );
     });
-  }, [activityLogs, filterAction, searchQuery, actUserFilter, actIpFilter, actNodeFilter, actActionFilter]);
+  }, [activityLogs, selectedAgent, filterAction, searchQuery, actUserFilter, actIpFilter, actNodeFilter, actActionFilter]);
 
   const filteredSystemLogs = useMemo(() => {
     const q = searchQuery.toLowerCase();
@@ -686,6 +759,8 @@ export default function HistoryPage() {
       case 'RESTART':
         return 'bg-blue-950/60 text-blue-300 border-blue-800/80';
       case 'DELETE':
+      case 'REMOVE':
+      case 'REMOVE_AGENT':
       case 'VOLUME_DELETE':
       case 'DELETE_VOLUME':
         return 'bg-rose-950/60 text-rose-300 border-rose-800/80';
@@ -760,7 +835,7 @@ export default function HistoryPage() {
         selectedAgentId={selectedAgentId}
         onSelectAgent={setSelectedAgentId}
         onOpenAddAgent={() => {
-          window.location.href = '/';
+          window.location.href = '/?addAgent=1';
         }}
         isAuthenticated={!!authToken}
         currentUser={currentUser}
@@ -781,7 +856,7 @@ export default function HistoryPage() {
           selectedAgentId={selectedAgentId}
           onSelectAgent={setSelectedAgentId}
           onOpenAddAgent={() => {
-            window.location.href = '/';
+            window.location.href = '/?addAgent=1';
           }}
           currentUserRole={currentUserRole}
           showVersions={showVersions}
@@ -1027,6 +1102,7 @@ export default function HistoryPage() {
                       <option value="VOLUME_DELETE" className="bg-slate-900">VOLUME_DELETE (볼륨 삭제)</option>
                       <option value="PRUNE_IMAGES" className="bg-slate-900">PRUNE_IMAGES (이미지 정리)</option>
                       <option value="ADD_AGENT" className="bg-slate-900">ADD_AGENT (노드 추가)</option>
+                      <option value="REMOVE_AGENT" className="bg-slate-900">REMOVE_AGENT (노드 삭제)</option>
                     </select>
                   </div>
                   <button
@@ -1122,6 +1198,20 @@ export default function HistoryPage() {
           {/* TAB 1: User Activity History */}
           {activeTab === 'activity' && (
             <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
+              {selectedAgent && (
+                <div className="px-4 py-2.5 bg-blue-950/40 border-b border-blue-900/60 flex items-center justify-between text-xs text-blue-200">
+                  <span>
+                    선택된 노드 필터: <strong>{selectedAgent.name}</strong> ({selectedAgent.url})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAgentId('all')}
+                    className="px-2.5 py-1 rounded bg-blue-900/60 hover:bg-blue-800 border border-blue-700 text-[11px] font-semibold transition"
+                  >
+                    전체 보기
+                  </button>
+                </div>
+              )}
               <ActiveFilterBar
                 filteredCount={filteredActivityLogs.length}
                 totalCount={activityLogs.length}
@@ -1572,9 +1662,16 @@ export default function HistoryPage() {
           setIsReauthOpen(false);
           setPendingReauthAction(null);
           setPendingNodePermSave(null);
+          pendingReauthRetryRef.current = null;
         }}
         onVerified={() => {
-          if (pendingReauthAction === 'users') fetchUsers();
+          if (pendingReauthRetryRef.current) {
+            const retryFn = pendingReauthRetryRef.current;
+            pendingReauthRetryRef.current = null;
+            retryFn();
+          } else if (pendingReauthAction === 'users') {
+            fetchUsers();
+          }
           if (pendingReauthAction === 'backup') handleDownloadBackup();
           if (pendingReauthAction === 'node_permissions' && pendingNodePermSave) {
             void handleSaveNodePermissions(

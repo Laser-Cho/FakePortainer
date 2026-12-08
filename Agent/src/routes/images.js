@@ -9,7 +9,7 @@ router.get('/', async (req, res) => {
     const formatted = images.map(img => ({
       id: img.Id.replace(/^sha256:/, '').substring(0, 12),
       fullId: img.Id,
-      repoTags: img.RepoTags || ['<none>:<none>'],
+      repoTags: Array.isArray(img.RepoTags) && img.RepoTags.length > 0 ? img.RepoTags : ['<none>:<none>'],
       size: img.Size,
       created: img.Created
     }));

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AgentConfig } from '../lib/types';
 import { Server, RefreshCw, X, ShieldAlert, Terminal, Activity, Cpu, HardDrive } from 'lucide-react';
 
@@ -14,9 +14,17 @@ export default function ServerLogModal({ agent, isOpen, onClose }: ServerLogModa
   const [logsData, setLogsData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
+  const agentUrl = agent?.url || '';
 
-  const fetchServerLogs = async () => {
-    if (!agent) return;
+  const fetchServerLogs = useCallback(async () => {
+    if (!agentUrl) return;
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setIsLoading(true);
     setErrorMsg('');
     try {
@@ -24,10 +32,11 @@ export default function ServerLogModal({ agent, isOpen, onClose }: ServerLogModa
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          agentUrl: agent.url,
+          agentUrl,
           endpoint: '/api/system/logs',
           method: 'GET',
         }),
+        signal: controller.signal,
       });
 
       if (!res.ok) {
@@ -35,21 +44,45 @@ export default function ServerLogModal({ agent, isOpen, onClose }: ServerLogModa
       }
 
       const data = await res.json();
-      setLogsData(data);
+      if (abortRef.current === controller) {
+        setLogsData(data);
+      }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to fetch server logs from agent');
+      if (err?.name === 'AbortError') return;
+      if (abortRef.current === controller) {
+        setLogsData(null);
+        setErrorMsg(err.message || 'Failed to fetch server logs from agent');
+      }
     } finally {
-      setIsLoading(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setIsLoading(false);
+      }
     }
-  };
+  }, [agentUrl]);
 
   useEffect(() => {
-    if (isOpen && agent) {
-      fetchServerLogs();
-    } else {
+    if (isOpen && agentUrl) {
       setLogsData(null);
+      setErrorMsg('');
+      void fetchServerLogs();
+    } else {
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
+      setLogsData(null);
+      setErrorMsg('');
+      setIsLoading(false);
     }
-  }, [isOpen, agent]);
+
+    return () => {
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
+    };
+  }, [isOpen, agentUrl, fetchServerLogs]);
 
   if (!isOpen || !agent) return null;
 

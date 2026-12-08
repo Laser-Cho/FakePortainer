@@ -51,8 +51,8 @@ export default function HtopPage() {
       .catch(() => {});
   }, []);
 
-  const handleSessionTerminated = useCallback(() => {
-    window.location.href = '/';
+  const handleSessionTerminated = useCallback((reason: 'idle_timeout' | 'concurrent_session') => {
+    window.location.href = `/?reason=${encodeURIComponent(reason)}`;
   }, []);
 
   useEffect(() => {
@@ -191,7 +191,7 @@ export default function HtopPage() {
         selectedAgentId={selectedAgentId}
         onSelectAgent={setSelectedAgentId}
         onOpenAddAgent={() => {
-          window.location.href = '/';
+          window.location.href = '/?addAgent=1';
         }}
         isAuthenticated={!!authToken}
         currentUser={currentUser}
@@ -215,7 +215,7 @@ export default function HtopPage() {
           selectedAgentId={selectedAgentId}
           onSelectAgent={setSelectedAgentId}
           onOpenAddAgent={() => {
-            window.location.href = '/';
+            window.location.href = '/?addAgent=1';
           }}
           currentUserRole={currentUserRole}
           showVersions={showVersions}

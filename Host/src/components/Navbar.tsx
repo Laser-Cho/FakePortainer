@@ -76,7 +76,7 @@ export default function Navbar({
           <div className="flex items-center bg-slate-950/80 border border-slate-800 rounded-lg px-3 py-1.5 space-x-2">
             <Server className="w-4 h-4 text-slate-400" />
             <select
-              value={selectedAgentId}
+              value={agents.length === 0 ? '' : selectedAgentId}
               onChange={(e) => onSelectAgent(e.target.value)}
               className="bg-transparent text-sm text-slate-200 focus:outline-none cursor-pointer pr-2"
             >

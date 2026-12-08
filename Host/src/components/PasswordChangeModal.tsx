@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, KeyRound, CheckCircle2, AlertCircle, ShieldAlert } from 'lucide-react';
 
 interface PasswordChangeModalProps {
@@ -27,8 +27,13 @@ export default function PasswordChangeModal({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
     if (isOpen) {
       setTargetUsername(username);
       setCurrentPassword('');
@@ -39,6 +44,12 @@ export default function PasswordChangeModal({
       setError('');
       setSuccessMsg('');
     }
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
   }, [isOpen, username]);
 
   if (!isOpen) return null;
@@ -92,7 +103,8 @@ export default function PasswordChangeModal({
       }
       if (res.ok && data.success) {
         setSuccessMsg(data.message || '비밀번호가 성공적으로 변경되었습니다. (90일 유효기간 갱신)');
-        setTimeout(() => {
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = setTimeout(() => {
           if (onSuccess) onSuccess();
           onClose();
         }, 1500);
@@ -159,7 +171,11 @@ export default function PasswordChangeModal({
               required
               disabled={!!username}
               value={targetUsername || username}
-              onChange={(e) => setTargetUsername(e.target.value)}
+              onChange={(e) => {
+                setTargetUsername(e.target.value);
+                setRequiresTwoFactor(false);
+                setTotpCode('');
+              }}
               className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 disabled:opacity-60 focus:outline-none focus:border-blue-500"
             />
           </div>
@@ -227,15 +243,24 @@ export default function PasswordChangeModal({
             </div>
           )}
 
-          <div className="pt-2">
+          <div className="pt-2 space-y-2">
             <button
               type="submit"
-              disabled={isLoading || !isComplexityMet}
+              disabled={isLoading || !isComplexityMet || !!successMsg}
               className="w-full flex items-center justify-center space-x-2 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 disabled:text-slate-500 rounded-xl shadow-lg transition"
             >
               <KeyRound className="w-4 h-4" />
               <span>{isLoading ? '변경 처리 중...' : '비밀번호 재설정 및 90일 갱신'}</span>
             </button>
+            {isExpiredPrompt && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full py-2 text-xs font-semibold text-slate-400 hover:text-slate-200 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl transition"
+              >
+                취소 / 로그인 화면으로
+              </button>
+            )}
           </div>
         </form>
       </div>

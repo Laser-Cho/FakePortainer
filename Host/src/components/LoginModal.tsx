@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Lock, ShieldCheck, UserPlus, AlertCircle, ShieldAlert, CheckCircle2 } from 'lucide-react';
 import { NodePermission } from '../lib/types';
 import PasswordChangeModal from './PasswordChangeModal';
@@ -41,6 +41,29 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
   const [showExpiredModal, setShowExpiredModal] = useState(false);
   const [isPasswordResetForced, setIsPasswordResetForced] = useState(false);
   const [expiredUsername, setExpiredUsername] = useState('');
+  const registerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (registerTimerRef.current) {
+      clearTimeout(registerTimerRef.current);
+      registerTimerRef.current = null;
+    }
+    if (!isOpen) {
+      setLoginPassword('');
+      setTotpCode('');
+      setRequiresTwoFactor(false);
+      setRegPassword('');
+      setRegConfirmPassword('');
+      setError('');
+      setSuccessMsg('');
+    }
+    return () => {
+      if (registerTimerRef.current) {
+        clearTimeout(registerTimerRef.current);
+        registerTimerRef.current = null;
+      }
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -87,6 +110,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
           return;
         }
         setRequiresTwoFactor(false);
+        setLoginPassword('');
         setTotpCode('');
         onLoginSuccess(data.username || loginUsername, data.name, data.role, {
           twoFactorEnabled: data.twoFactorEnabled,
@@ -140,7 +164,8 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
         setLoginPassword('');
         setRegPassword('');
         setRegConfirmPassword('');
-        setTimeout(() => {
+        if (registerTimerRef.current) clearTimeout(registerTimerRef.current);
+        registerTimerRef.current = setTimeout(() => {
           setActiveTab('login');
           setSuccessMsg('');
         }, 1800);
@@ -226,6 +251,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                   onChange={(e) => {
                     setLoginUsername(e.target.value);
                     setRequiresTwoFactor(false);
+                    setTotpCode('');
                   }}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
                 />
@@ -404,6 +430,9 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
           onSuccess={() => {
             setShowExpiredModal(false);
             setIsPasswordResetForced(false);
+            setLoginPassword('');
+            setTotpCode('');
+            setRequiresTwoFactor(false);
             setError('');
             setSuccessMsg('비밀번호가 재설정되었습니다. 새 비밀번호로 로그인해 주세요.');
             setActiveTab('login');

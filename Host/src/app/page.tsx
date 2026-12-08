@@ -9,7 +9,6 @@ import VolumeTable from '../components/VolumeTable';
 import ConfirmModal from '../components/ConfirmModal';
 import LogViewerModal from '../components/LogViewerModal';
 import AgentModal from '../components/AgentModal';
-import LoginModal from '../components/LoginModal';
 import PasswordChangeModal from '../components/PasswordChangeModal';
 import ServerLogModal from '../components/ServerLogModal';
 import HtopPanel from '../components/HtopPanel';
@@ -43,7 +42,6 @@ export default function Home() {
 
   // Modals & Auth State
   const [isAddAgentOpen, setIsAddAgentOpen] = useState(false);
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [isTwoFactorOpen, setIsTwoFactorOpen] = useState(false);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<string | null>(null);
@@ -73,10 +71,56 @@ export default function Home() {
   const [hostVariant, setHostVariant] = useState<string | null>(null);
   const [hasCheckedHealth, setHasCheckedHealth] = useState(false);
   const agentsRef = useRef<AgentConfig[]>([]);
+  const loadRequestIdRef = useRef(0);
+  const controlRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadAgentDataRef = useRef<() => Promise<void>>(async () => {});
+  const gateTabTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const gateLoginFormRef = useRef<HTMLFormElement | null>(null);
+  const pendingAddAgentParamRef = useRef(false);
+
+  const mergeAgentStatuses = useCallback((nextList: AgentConfig[], prevList: AgentConfig[]) => {
+    const prevByUrl = new Map(prevList.map((a) => [normalizeNodeUrl(a.url), a]));
+    return nextList.map((ag) => {
+      const existing = prevByUrl.get(normalizeNodeUrl(ag.url));
+      if (!existing) return ag;
+      return {
+        ...ag,
+        isOnline: existing.isOnline,
+        version: existing.version,
+        builtAt: existing.builtAt,
+        variant: existing.variant,
+      };
+    });
+  }, []);
 
   useEffect(() => {
     agentsRef.current = agents;
   }, [agents]);
+
+  useEffect(() => {
+    return () => {
+      if (controlRefreshTimerRef.current) clearTimeout(controlRefreshTimerRef.current);
+      if (gateTabTimerRef.current) clearTimeout(gateTabTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const reason = params.get('reason');
+    const addAgent = params.get('addAgent');
+    if (reason === 'concurrent_session') {
+      setGateNotice('동일 계정으로 다른 위치에서 로그인하여 현재 세션이 종료되었습니다.');
+    } else if (reason === 'idle_timeout') {
+      setGateNotice('보안 정책에 따라 10분 이상 미활동으로 자동 로그아웃되었습니다. 다시 로그인해 주세요.');
+    }
+    if (addAgent === '1') {
+      pendingAddAgentParamRef.current = true;
+    }
+    if (reason || addAgent) {
+      window.history.replaceState({}, '', '/');
+    }
+  }, []);
 
   useEffect(() => {
     fetch('/api/config', { cache: 'no-store' })
@@ -250,36 +294,60 @@ export default function Home() {
       setAdminAlertBanner(extras.adminAlertInfo);
     }
     setGateNotice('');
-    setIsLoginOpen(false);
   };
+
+  const resetSessionState = useCallback(() => {
+    if (controlRefreshTimerRef.current) {
+      clearTimeout(controlRefreshTimerRef.current);
+      controlRefreshTimerRef.current = null;
+    }
+    loadRequestIdRef.current += 1;
+    setAuthToken(null);
+    setCurrentUser(null);
+    setCurrentUserRealName(null);
+    setCurrentUserRole(null);
+    setCurrentUserNodePermissions({});
+    setTwoFactorEnabled(false);
+    setAdminAlertBanner(null);
+    setIsAddAgentOpen(false);
+    setIsPasswordChangeOpen(false);
+    setIsTwoFactorOpen(false);
+    setSelectedLogContainer(null);
+    setServerLogAgent(null);
+    setDeleteVolumeTarget(null);
+    setErrorMsg('');
+    setSelectedAgentId('all');
+    setActiveTab('containers');
+    setGateRequires2FA(false);
+    setGateExpiredUsername('');
+  }, []);
+
+  useEffect(() => {
+    if (pendingAddAgentParamRef.current && authToken && currentUserRole === 'admin') {
+      pendingAddAgentParamRef.current = false;
+      setIsAddAgentOpen(true);
+    }
+  }, [authToken, currentUserRole]);
 
   const handleLogout = async () => {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
     } catch (e) {}
-    setAuthToken(null);
-    setCurrentUser(null);
-    setCurrentUserRealName(null);
-    setCurrentUserRole(null);
-    setCurrentUserNodePermissions({});
-    setTwoFactorEnabled(false);
-    setAdminAlertBanner(null);
+    resetSessionState();
+    setGateNotice('');
   };
 
-  const handleSessionTerminated = useCallback((reason: 'idle_timeout' | 'concurrent_session') => {
-    setAuthToken(null);
-    setCurrentUser(null);
-    setCurrentUserRealName(null);
-    setCurrentUserRole(null);
-    setCurrentUserNodePermissions({});
-    setTwoFactorEnabled(false);
-    setAdminAlertBanner(null);
-    setGateNotice(
-      reason === 'concurrent_session'
-        ? '동일 계정으로 다른 위치에서 로그인하여 현재 세션이 종료되었습니다.'
-        : '보안 정책에 따라 10분 이상 미활동으로 자동 로그아웃되었습니다. 다시 로그인해 주세요.'
-    );
-  }, []);
+  const handleSessionTerminated = useCallback(
+    (reason: 'idle_timeout' | 'concurrent_session') => {
+      resetSessionState();
+      setGateNotice(
+        reason === 'concurrent_session'
+          ? '동일 계정으로 다른 위치에서 로그인하여 현재 세션이 종료되었습니다.'
+          : '보안 정책에 따라 10분 이상 미활동으로 자동 로그아웃되었습니다. 다시 로그인해 주세요.'
+      );
+    },
+    [resetSessionState]
+  );
 
   const canModifyAgent = useCallback(
     (agentUrl?: string) => {
@@ -293,7 +361,8 @@ export default function Home() {
     [currentUserRole, currentUserNodePermissions, agents]
   );
 
-  const selectedAgent = agents.find((a) => a.id === selectedAgentId) || agents[0];
+  const selectedAgent =
+    selectedAgentId === 'all' ? undefined : agents.find((a) => a.id === selectedAgentId);
 
   const onlineAgentKey = agents
     .filter((a) => a.isOnline)
@@ -317,6 +386,8 @@ export default function Home() {
   }, [authToken, runHealthChecks]);
 
   const loadAgentData = useCallback(async () => {
+    const reqId = ++loadRequestIdRef.current;
+
     if (!authToken || !selectedAgentId) {
       setContainers([]);
       setImages([]);
@@ -334,13 +405,13 @@ export default function Home() {
       if (selectedAgentId === 'all') {
         const targetAgents = currentAgents.filter((a) => a.isOnline);
         if (targetAgents.length === 0 && currentAgents.length > 0) {
+          if (reqId !== loadRequestIdRef.current) return;
           if (hasCheckedHealth) {
             setErrorMsg('All registered agent nodes are currently offline.');
           }
           setContainers([]);
           setImages([]);
           setVolumes([]);
-          setIsLoading(false);
           return;
         }
 
@@ -365,28 +436,44 @@ export default function Home() {
           })
         );
 
+        if (reqId !== loadRequestIdRef.current) return;
         setContainers(results.flatMap((r) => r.containers));
         setImages(results.flatMap((r) => r.images));
         setVolumes(results.flatMap((r) => r.volumes));
       } else {
         const targetAgent = currentAgents.find((a) => a.id === selectedAgentId);
         if (!targetAgent) {
+          if (reqId !== loadRequestIdRef.current) return;
           setContainers([]);
           setImages([]);
           setVolumes([]);
-          setIsLoading(false);
           return;
         }
 
+        if (!targetAgent.isOnline && hasCheckedHealth) {
+          if (reqId !== loadRequestIdRef.current) return;
+          setErrorMsg(`Agent node '${targetAgent.name}' is currently offline.`);
+          setContainers([]);
+          setImages([]);
+          setVolumes([]);
+          return;
+        }
+        if (!targetAgent.isOnline) {
+          return;
+        }
+
+        let singleError = '';
         const [cList, iList, vList] = await Promise.all([
           fetchContainers(targetAgent).catch((e) => {
-            setErrorMsg(e.message);
+            singleError = e.message;
             return [];
           }),
           fetchImages(targetAgent).catch(() => []),
           fetchVolumes(targetAgent).catch(() => []),
         ]);
 
+        if (reqId !== loadRequestIdRef.current) return;
+        if (singleError) setErrorMsg(singleError);
         setContainers(
           cList.map((c) => ({
             ...c,
@@ -404,11 +491,18 @@ export default function Home() {
         );
       }
     } catch (err: any) {
+      if (reqId !== loadRequestIdRef.current) return;
       setErrorMsg(err.message || 'Failed to communicate with Agent(s)');
     } finally {
-      setIsLoading(false);
+      if (reqId === loadRequestIdRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [authToken, selectedAgentId, hasCheckedHealth]);
+
+  useEffect(() => {
+    loadAgentDataRef.current = loadAgentData;
+  }, [loadAgentData]);
 
   useEffect(() => {
     if (authToken && selectedAgentId) {
@@ -419,18 +513,27 @@ export default function Home() {
   const handleControlContainer = async (
     containerId: string,
     action: 'start' | 'stop' | 'restart' | 'remove',
-    removeVolumes?: boolean
+    removeVolumes?: boolean,
+    agentUrl?: string
   ) => {
-    const targetContainer = containers.find((c) => c.id === containerId);
-    const targetAgent = targetContainer?.agentUrl
-      ? agents.find((a) => a.url === targetContainer.agentUrl) || selectedAgent
+    const resolvedUrl = agentUrl
+      ? normalizeNodeUrl(agentUrl)
+      : (() => {
+          const tc = containers.find((c) => c.id === containerId);
+          return tc?.agentUrl ? normalizeNodeUrl(tc.agentUrl) : '';
+        })();
+    const targetAgent = resolvedUrl
+      ? agents.find((a) => normalizeNodeUrl(a.url) === resolvedUrl) || selectedAgent
       : selectedAgent;
 
     if (!targetAgent) return;
+    const targetContainer = containers.find(
+      (c) => c.id === containerId && (!resolvedUrl || (c.agentUrl && normalizeNodeUrl(c.agentUrl) === resolvedUrl))
+    );
     try {
       await controlContainer(targetAgent, containerId, action, removeVolumes);
 
-      const actionUpper = action.toUpperCase();
+      const actionUpper = action === 'remove' ? 'DELETE' : action.toUpperCase();
       const containerName = targetContainer?.name || containerId;
       const volText = removeVolumes ? ' (with associated volumes)' : '';
       await recordHistory(
@@ -442,7 +545,13 @@ export default function Home() {
         containerName
       );
 
-      setTimeout(loadAgentData, 1000);
+      if (controlRefreshTimerRef.current) {
+        clearTimeout(controlRefreshTimerRef.current);
+      }
+      controlRefreshTimerRef.current = setTimeout(() => {
+        controlRefreshTimerRef.current = null;
+        void loadAgentDataRef.current();
+      }, 1000);
     } catch (e: any) {
       alert(`Action error: ${e.message}`);
     }
@@ -540,22 +649,26 @@ export default function Home() {
 
       if (res.ok) {
         const data = await res.json();
-        const updatedList: AgentConfig[] = data.agents || [];
+        const rawList: AgentConfig[] = data.agents || [];
+        const updatedList = mergeAgentStatuses(rawList, agentsRef.current);
         setAgents(updatedList);
+        const normNewUrl = normalizeNodeUrl(newAgent.url);
         const added =
-          updatedList.find((a) => a.url === newAgent.url.replace(/\/$/, '')) ||
+          updatedList.find((a) => normalizeNodeUrl(a.url) === normNewUrl) ||
           updatedList[updatedList.length - 1];
         if (added) {
           setSelectedAgentId(added.id);
         }
         void runHealthChecks(updatedList);
 
-        await recordHistory(
-          newAgent.name,
-          newAgent.url,
-          'ADD_AGENT',
-          `Added new agent node '${newAgent.name}' (${newAgent.url}) to watch list`
-        );
+        if (data.added !== false) {
+          await recordHistory(
+            newAgent.name,
+            newAgent.url,
+            'ADD_AGENT',
+            `Added new agent node '${newAgent.name}' (${newAgent.url}) to watch list`
+          );
+        }
       } else {
         const data = await res.json().catch(() => ({}));
         alert(data.error || 'Failed to add agent to watch list');
@@ -578,9 +691,10 @@ export default function Home() {
 
       if (res.ok) {
         const data = await res.json();
-        const updatedList: AgentConfig[] = data.agents || [];
+        const rawList: AgentConfig[] = data.agents || [];
+        const updatedList = mergeAgentStatuses(rawList, agentsRef.current);
         setAgents(updatedList);
-        if (selectedAgentId === id) {
+        if (selectedAgentId === id || (selectedAgentId !== 'all' && !updatedList.some((a) => a.id === selectedAgentId))) {
           setSelectedAgentId('all');
         }
         void runHealthChecks(updatedList);
@@ -674,6 +788,7 @@ export default function Home() {
 
           {gateTab === 'login' ? (
             <form
+              ref={gateLoginFormRef}
               onSubmit={async (e) => {
                 e.preventDefault();
                 const form = e.target as HTMLFormElement;
@@ -682,7 +797,9 @@ export default function Home() {
                 const totpInput = form.elements.namedItem('totpCode') as HTMLInputElement | null;
                 const totpCode = totpInput ? totpInput.value : undefined;
                 const errorEl = document.getElementById('gate-error-msg');
+                const successEl = document.getElementById('gate-success-msg');
                 if (errorEl) errorEl.innerText = '';
+                if (successEl) successEl.innerText = '';
 
                 try {
                   const res = await fetch('/api/auth/login', {
@@ -806,7 +923,11 @@ export default function Home() {
                       successEl.innerText =
                         data.message || '회원가입이 완료되었습니다! 초기 권한은 보기 전용(모니터링)입니다. 로그인 탭에서 로그인해 주세요.';
                     }
-                    setTimeout(() => setGateTab('login'), 1500);
+                    if (gateTabTimerRef.current) clearTimeout(gateTabTimerRef.current);
+                    gateTabTimerRef.current = setTimeout(() => {
+                      setGateTab('login');
+                      gateTabTimerRef.current = null;
+                    }, 1500);
                   } else {
                     if (errorEl) errorEl.innerText = data.error || '회원가입에 실패했습니다.';
                   }
@@ -903,12 +1024,18 @@ export default function Home() {
         {isPasswordChangeOpen && (
           <PasswordChangeModal
             isOpen={isPasswordChangeOpen}
-            onClose={() => setIsPasswordChangeOpen(false)}
+            onClose={() => {
+              setIsPasswordChangeOpen(false);
+              setGateExpiredUsername('');
+            }}
             username={gateExpiredUsername || ''}
             isExpiredPrompt={!!gateExpiredUsername}
             onSuccess={() => {
               setIsPasswordChangeOpen(false);
               setGateExpiredUsername('');
+              setGateRequires2FA(false);
+              gateLoginFormRef.current?.reset();
+              setGateNotice('비밀번호가 변경되었습니다. 새 비밀번호로 로그인해 주세요.');
             }}
           />
         )}
@@ -938,7 +1065,7 @@ export default function Home() {
         currentUserRealName={currentUserRealName}
         currentUserRole={currentUserRole}
         twoFactorEnabled={twoFactorEnabled}
-        onOpenLogin={() => setIsLoginOpen(true)}
+        onOpenLogin={() => {}}
         onLogout={handleLogout}
         onOpenChangePassword={() => setIsPasswordChangeOpen(true)}
         onOpenTwoFactor={() => setIsTwoFactorOpen(true)}
@@ -1117,14 +1244,16 @@ export default function Home() {
               onClick={() => {
                 if (activeTab === 'htop') {
                   setHtopRefreshKey((k) => k + 1);
+                } else if (activeTab === 'agents') {
+                  void fetchWatchListAgents();
                 } else {
                   loadAgentData();
                 }
               }}
-              disabled={activeTab !== 'htop' && isLoading}
+              disabled={activeTab !== 'htop' && activeTab !== 'agents' && isLoading}
               className="flex items-center space-x-1.5 text-xs text-slate-300 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg hover:bg-slate-800 transition"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${activeTab !== 'htop' && isLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${activeTab !== 'htop' && activeTab !== 'agents' && isLoading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </button>
           </div>
@@ -1135,6 +1264,7 @@ export default function Home() {
               <>
                 {activeTab === 'containers' && (
                   <ContainerTable
+                    key={selectedAgentId}
                     containers={containers}
                     allVolumes={volumes}
                     isLoading={isTableLoading}
@@ -1147,6 +1277,7 @@ export default function Home() {
 
                 {activeTab === 'images' && (
                   <ImageTable
+                    key={selectedAgentId}
                     images={images}
                     isLoading={isTableLoading}
                     onPrune={handlePruneImages}
@@ -1161,6 +1292,7 @@ export default function Home() {
 
                 {activeTab === 'volumes' && (
                   <VolumeTable
+                    key={selectedAgentId}
                     volumes={volumes}
                     agents={agents}
                     isLoading={isTableLoading}
@@ -1305,12 +1437,6 @@ export default function Home() {
         onAddAgent={handleAddAgent}
       />
 
-      <LoginModal
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        onLoginSuccess={handleLoginSuccess}
-      />
-
       <PasswordChangeModal
         isOpen={isPasswordChangeOpen}
         onClose={() => setIsPasswordChangeOpen(false)}
@@ -1329,9 +1455,9 @@ export default function Home() {
       <LogViewerModal
         container={selectedLogContainer}
         agent={
-          selectedLogContainer?.agentUrl
-            ? agents.find((a) => a.url === selectedLogContainer.agentUrl) || selectedAgent
-            : selectedAgent
+          (selectedLogContainer?.agentUrl
+            ? agents.find((a) => normalizeNodeUrl(a.url) === normalizeNodeUrl(selectedLogContainer.agentUrl!)) || selectedAgent
+            : selectedAgent) || null
         }
         onClose={() => setSelectedLogContainer(null)}
       />

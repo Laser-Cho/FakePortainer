@@ -50,7 +50,7 @@ router.get('/', async (req, res) => {
       return {
         id: c.Id.substring(0, 12),
         fullId: c.Id,
-        name: c.Names[0] ? c.Names[0].replace(/^\//, '') : 'unnamed',
+        name: c.Names?.[0] ? c.Names[0].replace(/^\//, '') : 'unnamed',
         image: c.Image,
         state: c.State,
         status: c.Status,

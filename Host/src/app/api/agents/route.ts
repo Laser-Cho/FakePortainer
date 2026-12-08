@@ -3,10 +3,11 @@ import {
   readWatchListContent,
   writeWatchListContent,
   getSafeWatchListAgents,
+  makeStableAgentId,
 } from '../../../lib/server/agentStore';
 import { addSystemLog, getClientIp } from '../../../lib/server/systemLogStore';
 import { getSessionUser } from '../../../lib/server/session';
-import { getEffectiveNodePermission } from '../../../lib/permissions';
+import { getEffectiveNodePermission, normalizeNodeUrl } from '../../../lib/permissions';
 import { removeNodePermissionsByUrls } from '../../../lib/server/userStore';
 
 export const dynamic = 'force-dynamic';
@@ -89,15 +90,13 @@ export async function POST(request: Request) {
     const existingContent = readWatchListContent();
     const existingLines = existingContent ? existingContent.split(/\r?\n/) : [];
 
+    const normalizedNewUrl = normalizeNodeUrl(targetUrl);
     const lineExists = existingLines.some((l) => {
       const trimmed = l.trim();
       if (!trimmed || trimmed.startsWith('#')) return false;
       const parts = trimmed.split('|').map((p) => p.trim());
-      let existingUrl = parts.length >= 2 ? parts[1] : parts[0];
-      if (!existingUrl.startsWith('http://') && !existingUrl.startsWith('https://')) {
-        existingUrl = `http://${existingUrl}`;
-      }
-      return existingUrl.replace(/\/$/, '') === targetUrl;
+      const existingUrl = parts.length >= 2 ? parts[1] : parts[0];
+      return normalizeNodeUrl(existingUrl) === normalizedNewUrl;
     });
 
     if (!lineExists) {
@@ -126,7 +125,7 @@ export async function POST(request: Request) {
         permission: getEffectiveNodePermission(user.role, user.nodePermissions, ag.url),
       }))
     );
-    return NextResponse.json({ agents, success: true }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ agents, success: true, added: !lineExists }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err: any) {
     console.error('[WatchList API POST Error]', err);
     return NextResponse.json({ error: err.message || 'Failed to add agent to watch_list' }, { status: 500 });
@@ -188,14 +187,15 @@ export async function DELETE(request: Request) {
       }
       lineUrl = lineUrl.replace(/\/$/, '');
 
-      const lineId = `watch-agent-${index + 1}`;
-      if (id && lineId === String(id)) {
+      const stableId = makeStableAgentId(lineUrl);
+      const legacyId = `watch-agent-${index + 1}`;
+      if (id && (stableId === String(id) || legacyId === String(id))) {
         removedCount++;
         removedUrls.push(lineUrl);
         return false;
       }
 
-      if (normalizedTargetUrl && lineUrl === normalizedTargetUrl) {
+      if (normalizedTargetUrl && normalizeNodeUrl(lineUrl) === normalizeNodeUrl(normalizedTargetUrl)) {
         removedCount++;
         removedUrls.push(lineUrl);
         return false;

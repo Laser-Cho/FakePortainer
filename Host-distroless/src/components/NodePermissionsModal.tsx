@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AgentConfig, NodePermission, UserProfile } from '../lib/types';
 import { getEffectiveNodePermission, normalizeNodeUrl } from '../lib/permissions';
 import { X, Server, ShieldCheck, Eye, Edit3, Ban, AlertCircle } from 'lucide-react';
@@ -27,18 +27,40 @@ export default function NodePermissionsModal({
   const [draft, setDraft] = useState<Record<string, NodePermission>>({});
   const [approvalNote, setApprovalNote] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const initializedUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!isOpen || !user) return;
-    const initial: Record<string, NodePermission> = {};
-    for (const ag of agents) {
-      const key = normalizeNodeUrl(ag.url);
-      if (!key) continue;
-      initial[key] = getEffectiveNodePermission(user.role, user.nodePermissions, ag.url);
+    if (!isOpen || !user) {
+      initializedUserIdRef.current = null;
+      return;
     }
-    setDraft(initial);
-    setApprovalNote('');
-    setIsSaving(false);
+    if (initializedUserIdRef.current !== user.id) {
+      const initial: Record<string, NodePermission> = {};
+      for (const ag of agents) {
+        const key = normalizeNodeUrl(ag.url);
+        if (!key) continue;
+        initial[key] = getEffectiveNodePermission(user.role, user.nodePermissions, ag.url);
+      }
+      setDraft(initial);
+      setApprovalNote('');
+      setIsSaving(false);
+      initializedUserIdRef.current = user.id;
+      return;
+    }
+
+    setDraft((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const ag of agents) {
+        const key = normalizeNodeUrl(ag.url);
+        if (!key) continue;
+        if (!(key in next)) {
+          next[key] = getEffectiveNodePermission(user.role, user.nodePermissions, ag.url);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   }, [isOpen, user, agents]);
 
   if (!isOpen || !user) return null;

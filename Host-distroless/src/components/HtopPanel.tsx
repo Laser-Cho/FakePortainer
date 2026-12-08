@@ -65,10 +65,12 @@ export default function HtopPanel({
 
     let cancelled = false;
     let activeController: AbortController | null = null;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
     setSysData(null);
     setErrorMsg('');
 
     const fetchStatus = async (showSpinner: boolean) => {
+      if (cancelled) return;
       if (activeController) {
         activeController.abort();
       }
@@ -105,22 +107,29 @@ export default function HtopPanel({
         if (cancelled || err?.name === 'AbortError') return;
         setErrorMsg(err?.message || 'Error communicating with proxy');
       } finally {
-        if (!cancelled) {
-          setIsLoading(false);
+        if (activeController === controller) {
+          activeController = null;
+          if (!cancelled) {
+            setIsLoading(false);
+            pollTimer = setTimeout(() => {
+              void fetchStatus(false);
+            }, 5000);
+          }
         }
       }
     };
 
     void fetchStatus(true);
-    const interval = setInterval(() => {
-      void fetchStatus(false);
-    }, 5000);
 
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
       if (activeController) {
         activeController.abort();
+        activeController = null;
       }
     };
   }, [agentUrl, refreshTrigger]);
